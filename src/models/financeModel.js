@@ -3,6 +3,12 @@ import { ClientModel, ensureClientsTable } from './clientModel.js';
 
 const asQuote = (row) => (row ? { ...row, is_quote: true, id_transaction: row.id } : row);
 
+const buildNextInvoiceNumber = (invoiceNumber) => {
+  const match = String(invoiceNumber || '').match(/^(.*?)(\d+)$/);
+  if (!match) return null;
+  return `${match[1]}${String(Number(match[2]) + 1).padStart(match[2].length, '0')}`;
+};
+
 const ensureQuotesTableExists = async () => {
   await query(`
     CREATE TABLE IF NOT EXISTS quotes (
@@ -525,6 +531,50 @@ export const FinanceModel = {
 
     const next = maxSeq + 1;
     return `${prefix}C${String(next).padStart(2, '0')}`;
+  },
+
+  getLastInvoiceNumber: async ({ year, month, includeArchived = true } = {}) => {
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS archived BOOLEAN DEFAULT FALSE`);
+
+    const params = [];
+    const clauses = [
+      `invoice_number IS NOT NULL`,
+      `TRIM(invoice_number) <> ''`
+    ];
+    if (!includeArchived) {
+      clauses.push(`COALESCE(archived, FALSE) = FALSE`);
+    }
+    if (year) {
+      params.push(year);
+      clauses.push(`EXTRACT(YEAR FROM date_transaction) = $${params.length}`);
+    }
+    if (month) {
+      params.push(month);
+      clauses.push(`EXTRACT(MONTH FROM date_transaction) = $${params.length}`);
+    }
+
+    const result = await query(`
+      SELECT invoice_number,
+             date_transaction::text AS invoice_date,
+             created_at::text AS created_at,
+             client_name,
+             amount,
+             total_amount,
+             currency,
+             is_invoice,
+             COALESCE(archived, FALSE) AS archived
+      FROM finances
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY created_at DESC NULLS LAST, date_transaction DESC, invoice_number DESC
+      LIMIT 1
+    `, params);
+
+    if (!result.rows[0]) return null;
+    const invoice = result.rows[0];
+    return {
+      ...invoice,
+      next_invoice_number: buildNextInvoiceNumber(invoice.invoice_number)
+    };
   },
 
   generateQuoteNumber: async () => {
