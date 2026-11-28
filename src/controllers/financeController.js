@@ -393,6 +393,86 @@ export const updateSettings = async (req, res) => {
   }
 };
 
+const maskApiKey = (key) => {
+  const text = String(key || '');
+  if (text.length <= 12) return `${text.slice(0, 4)}••••`;
+  return `${text.slice(0, 8)}${'•'.repeat(Math.min(16, text.length - 12))}${text.slice(-4)}`;
+};
+
+export const getYopackApiKey = async (req, res) => {
+  try {
+    await FinanceModel.ensureSettingsColumns();
+    const stored = await FinanceModel.getYopackApiKey();
+    const envKey = process.env.YOPACK_API_KEY || '';
+    if (stored.key) {
+      return res.json({
+        configured: true,
+        required: true,
+        source: 'settings',
+        api_key: stored.key,
+        masked: maskApiKey(stored.key),
+        created_at: stored.created_at
+      });
+    }
+    if (envKey) {
+      return res.json({
+        configured: true,
+        required: stored.required,
+        source: 'env',
+        api_key: null,
+        masked: maskApiKey(envKey),
+        created_at: null
+      });
+    }
+    return res.json({
+      configured: false,
+      required: stored.required,
+      source: 'none',
+      api_key: null,
+      masked: null,
+      created_at: null
+    });
+  } catch (error) {
+    console.error('Error fetching YoPack API key:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+export const generateYopackApiKey = async (req, res) => {
+  try {
+    const generated = await FinanceModel.generateYopackApiKey();
+    res.status(201).json({
+      configured: true,
+      required: true,
+      source: 'settings',
+      api_key: generated.api_key,
+      masked: maskApiKey(generated.api_key),
+      created_at: generated.created_at
+    });
+  } catch (error) {
+    console.error('Error generating YoPack API key:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+export const revokeYopackApiKey = async (req, res) => {
+  try {
+    await FinanceModel.revokeYopackApiKey();
+    const envKey = process.env.YOPACK_API_KEY || '';
+    res.json({
+      configured: Boolean(envKey),
+      required: true,
+      source: envKey ? 'env' : 'none',
+      api_key: null,
+      masked: envKey ? maskApiKey(envKey) : null,
+      created_at: null
+    });
+  } catch (error) {
+    console.error('Error revoking YoPack API key:', error);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
 export const generateInvoiceNumber = async (req, res) => {
   try {
     const invoiceNumber = await FinanceModel.generateInvoiceNumber();

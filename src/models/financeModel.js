@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { query } from '../config/db.js';
 import { ClientModel, ensureClientsTable } from './clientModel.js';
 
@@ -456,12 +457,18 @@ export const FinanceModel = {
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS company_legal_form VARCHAR(50)`);
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS company_capital VARCHAR(100)`);
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS company_share_count INTEGER`);
+    await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key VARCHAR(128)`);
+    await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_created_at TIMESTAMPTZ`);
+    await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_required BOOLEAN DEFAULT FALSE`);
   },
 
   getSettings: async () => {
     await FinanceModel.ensureSettingsColumns();
     const result = await query('SELECT * FROM settings LIMIT 1');
-    return result.rows[0];
+    const row = result.rows[0];
+    if (!row) return row;
+    const { yopack_api_key, yopack_api_key_created_at, yopack_api_key_required, ...settings } = row;
+    return settings;
   },
 
   updateSettings: async (data) => {
@@ -507,7 +514,58 @@ export const FinanceModel = {
       company_legal_form || null, company_capital || null,
       Number.isFinite(shareCount) ? shareCount : null
     ]);
-    return result.rows[0];
+    const row = result.rows[0];
+    if (!row) return row;
+    const { yopack_api_key, yopack_api_key_created_at, yopack_api_key_required, ...settings } = row;
+    return settings;
+  },
+
+  getYopackApiKey: async () => {
+    const result = await query(
+      'SELECT yopack_api_key, yopack_api_key_created_at, yopack_api_key_required FROM settings LIMIT 1'
+    );
+    const row = result.rows[0];
+    return {
+      key: row?.yopack_api_key || null,
+      created_at: row?.yopack_api_key_created_at || null,
+      required: Boolean(row?.yopack_api_key_required)
+    };
+  },
+
+  generateYopackApiKey: async () => {
+    await FinanceModel.ensureSettingsColumns();
+    const apiKey = `ypk_${randomBytes(32).toString('base64url')}`;
+    const existing = await query('SELECT id FROM settings LIMIT 1');
+    const result = existing.rows[0]
+      ? await query(
+          `UPDATE settings SET
+             yopack_api_key = $1,
+             yopack_api_key_created_at = CURRENT_TIMESTAMP,
+             yopack_api_key_required = TRUE,
+             updated_at = CURRENT_TIMESTAMP
+           WHERE id = $2
+           RETURNING yopack_api_key_created_at`,
+          [apiKey, existing.rows[0].id]
+        )
+      : await query(
+          `INSERT INTO settings (company_name, yopack_api_key, yopack_api_key_created_at, yopack_api_key_required)
+           VALUES ('YoTech', $1, CURRENT_TIMESTAMP, TRUE)
+           RETURNING yopack_api_key_created_at`,
+          [apiKey]
+        );
+    return { api_key: apiKey, created_at: result.rows[0].yopack_api_key_created_at };
+  },
+
+  revokeYopackApiKey: async () => {
+    await FinanceModel.ensureSettingsColumns();
+    await query(
+      `UPDATE settings SET
+         yopack_api_key = NULL,
+         yopack_api_key_created_at = NULL,
+         yopack_api_key_required = TRUE,
+         updated_at = CURRENT_TIMESTAMP
+       WHERE id = (SELECT id FROM settings LIMIT 1)`
+    );
   },
 
   generateInvoiceNumber: async () => {

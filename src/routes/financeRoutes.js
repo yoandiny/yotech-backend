@@ -11,6 +11,9 @@ import {
   setGoal,
   getSettings,
   updateSettings,
+  getYopackApiKey,
+  generateYopackApiKey,
+  revokeYopackApiKey,
   generateInvoiceNumber,
   generateQuoteNumber,
   suggestQuotePrestations,
@@ -39,6 +42,9 @@ router.get('/goal', getGoal);
 router.post('/goal', setGoal);
 router.get('/settings', getSettings);
 router.put('/settings', updateSettings);
+router.get('/yopack-api-key', getYopackApiKey);
+router.post('/yopack-api-key', generateYopackApiKey);
+router.delete('/yopack-api-key', revokeYopackApiKey);
 router.get('/invoice-number', generateInvoiceNumber);
 router.get('/quote-number', generateQuoteNumber);
 router.post('/quotes/suggest-prestations', suggestQuotePrestations);
