@@ -8,7 +8,6 @@ const CASH_ACCOUNT_CODE = '517';
 const REVENUE_ACCOUNT_CODE = '706';
 const EXPENSE_ACCOUNT_CODE = '622';
 const JOURNAL_CODE = 'BQ';
-const CASH_ACCOUNT_NAME = 'Trésorerie YoPack';
 
 const ensureYopackSetup = async () => {
   await AccountingModel.ensure();
@@ -40,18 +39,18 @@ const ensureYopackSetup = async () => {
   }
 
   let cash = (await query(
-    `SELECT * FROM accounting_cash_accounts WHERE name = $1 ORDER BY id LIMIT 1`,
-    [CASH_ACCOUNT_NAME]
+    `SELECT * FROM accounting_cash_accounts WHERE account_id = $1 ORDER BY id LIMIT 1`,
+    [byCode[CASH_ACCOUNT_CODE].id]
   )).rows[0];
   if (!cash) {
     cash = (await query(
-      `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, 'mobile', $2) RETURNING *`,
-      [CASH_ACCOUNT_NAME, byCode[CASH_ACCOUNT_CODE].id]
+      `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, 'other', $2) RETURNING *`,
+      [byCode[CASH_ACCOUNT_CODE].name, byCode[CASH_ACCOUNT_CODE].id]
     )).rows[0];
-  } else if (Number(cash.account_id) !== Number(byCode[CASH_ACCOUNT_CODE].id) || cash.kind !== 'mobile') {
+  } else if (cash.name !== byCode[CASH_ACCOUNT_CODE].name || cash.kind !== 'other') {
     cash = (await query(
-      `UPDATE accounting_cash_accounts SET account_id = $1, kind = 'mobile' WHERE id = $2 RETURNING *`,
-      [byCode[CASH_ACCOUNT_CODE].id, cash.id]
+      `UPDATE accounting_cash_accounts SET name = $1, kind = 'other' WHERE id = $2 RETURNING *`,
+      [byCode[CASH_ACCOUNT_CODE].name, cash.id]
     )).rows[0];
   }
 

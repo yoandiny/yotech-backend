@@ -66,10 +66,10 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
   assert.deepEqual(payout.entry.lines.map((line) => line.account_code).sort(), ['517', '622']);
 
   const cashAccounts = await AccountingModel.listCashAccounts();
-  const yopackCash = cashAccounts.find((account) => account.name === 'Trésorerie YoPack');
-  assert.ok(yopackCash);
-  assert.equal(yopackCash.account_code, '517');
-  assert.equal(yopackCash.kind, 'mobile');
+  const providerCash = cashAccounts.find((account) => account.account_code === '517');
+  assert.ok(providerCash);
+  assert.equal(providerCash.name, 'Autres organismes financiers');
+  assert.equal(providerCash.kind, 'other');
 
   const count = await pool.query(
     `SELECT COUNT(*)::int AS n FROM finances WHERE external_source = 'yopack'`
