@@ -1,29 +1,19 @@
 import { FinanceModel } from '../models/financeModel.js';
+import { postYopackEvent } from '../services/yopackIntegration.js';
+import { AccountingError } from '../services/accountingEngine.js';
 
 const asPositiveInt = (value) => {
   const number = Number(value);
   return Number.isInteger(number) && number > 0 ? number : null;
 };
 
-const isApiKeyValid = (req) => {
-  const expected = process.env.YOPACK_API_KEY;
-  if (!expected) return true;
-  const provided = req.headers['x-api-key'] || req.headers['x-yopack-key'];
-  return String(provided || '') === String(expected);
-};
-
 /**
  * GET /api/integrations/yopack/invoice-number/last
  * Renvoie le dernier numéro de facture (par date de création), avec son prolongement.
  * Filtres optionnels : ?year=2026&month=11&include_archived=false
- * Auth optionnelle : en-tête X-API-Key si YOPACK_API_KEY est défini.
  */
 export const getLastInvoiceNumber = async (req, res) => {
   try {
-    if (!isApiKeyValid(req)) {
-      return res.status(401).json({ error: 'Clé API invalide.' });
-    }
-
     const yearParam = req.query.year;
     const monthParam = req.query.month;
     const year = yearParam != null && yearParam !== '' ? asPositiveInt(yearParam) : undefined;
@@ -66,6 +56,34 @@ export const getLastInvoiceNumber = async (req, res) => {
     });
   } catch (error) {
     console.error('Error fetching last invoice number:', error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+/**
+ * POST /api/integrations/yopack/transactions
+ * Enregistre un paiement YoPack (encaissement ou paiement agent) dans la trésorerie
+ * et la comptabilité YoTech, avec idempotence sur event_id.
+ */
+export const postYopackTransaction = async (req, res) => {
+  try {
+    const result = await postYopackEvent(req.body || {});
+    return res.json({
+      ok: true,
+      duplicate: result.duplicate,
+      transaction_id: result.transaction?.id || null,
+      accounting_entry_id: result.entry?.id || null,
+      entry_number: result.entry?.entry_number || null,
+      invoice_number: result.transaction?.invoice_number || null,
+      cash_account: result.cash_account
+        ? { id: result.cash_account.id, name: result.cash_account.name, kind: result.cash_account.kind }
+        : null
+    });
+  } catch (error) {
+    if (error instanceof AccountingError || error.status) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+    console.error('Error posting YoPack transaction:', error);
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 };

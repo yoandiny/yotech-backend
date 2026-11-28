@@ -247,6 +247,13 @@ export const ensureAccountingSchema = async () => {
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_error TEXT`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS cash_account_id INTEGER`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS archived BOOLEAN DEFAULT FALSE`);
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS external_source VARCHAR(40)`);
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS external_id VARCHAR(120)`);
+  await query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS finances_external_unique
+    ON finances (external_source, external_id)
+    WHERE external_source IS NOT NULL AND external_id IS NOT NULL
+  `);
 
   // Autorise les mouvements de bilan (apport en capital) hors revenus/dépenses.
   await query(`ALTER TABLE finances DROP CONSTRAINT IF EXISTS finances_type_transaction_check`);

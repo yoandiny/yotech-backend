@@ -221,6 +221,7 @@ export const DEFAULT_POSTING_MAP = [
   { transaction_type: 'revenu', category: 'Maintenance & Support', account_code: '706' },
   { transaction_type: 'revenu', category: 'Formation', account_code: '705' },
   { transaction_type: 'revenu', category: 'Hébergement', account_code: '706' },
+  { transaction_type: 'revenu', category: 'YoPack', account_code: '706' },
   { transaction_type: 'revenu', category: 'Autre', account_code: '708' },
   { transaction_type: 'dépense', category: null, account_code: '606' },
   { transaction_type: 'dépense', category: 'Salaires & RH', account_code: '641' },
@@ -235,6 +236,7 @@ export const DEFAULT_POSTING_MAP = [
   { transaction_type: 'dépense', category: 'Formation & Développement', account_code: '622' },
   { transaction_type: 'dépense', category: 'Impôts & Taxes', account_code: '635' },
   { transaction_type: 'dépense', category: 'Assurances', account_code: '616' },
+  { transaction_type: 'dépense', category: 'Agents YoPack', account_code: '622' },
   { transaction_type: 'dépense', category: 'Autre', account_code: '658' }
 ];
 

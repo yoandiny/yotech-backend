@@ -19,14 +19,14 @@ after(async () => {
   if (container) await container.stop();
 });
 
-const insertInvoice = async ({ invoiceNumber, date, createdAt, archived = false }) => {
+const insertInvoice = async ({ invoiceNumber, date, createdAt, archived = false, isInvoice = true }) => {
   await pool.query(
     `INSERT INTO finances (
        description, amount, total_amount, type_transaction, date_transaction,
        invoice_number, is_invoice, created_at, archived
      )
-     VALUES ($1, $2, $2, 'revenu', $3, $4, TRUE, $5, $6)`,
-    [`Facture ${invoiceNumber}`, 1000, date, invoiceNumber, createdAt, archived]
+     VALUES ($1, $2, $2, 'revenu', $3, $4, $5, $6, $7)`,
+    [`Facture ${invoiceNumber}`, 1000, date, invoiceNumber, isInvoice, createdAt, archived]
   );
 };
 
@@ -34,6 +34,7 @@ test('dernier numéro de facture : dernière création, filtres période et arch
   await insertInvoice({ invoiceNumber: 'FAC-YT-202610-C01', date: '2026-10-19', createdAt: '2026-10-21 11:35:28', archived: true });
   await insertInvoice({ invoiceNumber: 'FAC-YT-202610-C02', date: '2026-10-16', createdAt: '2026-10-24 15:59:54', archived: true });
   await insertInvoice({ invoiceNumber: 'FAC-YT-202611-C01', date: '2026-11-10', createdAt: '2026-11-10 10:00:00', archived: false });
+  await insertInvoice({ invoiceNumber: 'YP-INV-0001', date: '2026-11-28', createdAt: '2026-11-28 12:00:00', isInvoice: false });
 
   const last = await FinanceModel.getLastInvoiceNumber();
   assert.equal(last.invoice_number, 'FAC-YT-202611-C01');

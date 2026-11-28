@@ -539,7 +539,8 @@ export const FinanceModel = {
     const params = [];
     const clauses = [
       `invoice_number IS NOT NULL`,
-      `TRIM(invoice_number) <> ''`
+      `TRIM(invoice_number) <> ''`,
+      `(is_invoice = TRUE OR invoice_number ILIKE 'FAC-YT-%')`
     ];
     if (!includeArchived) {
       clauses.push(`COALESCE(archived, FALSE) = FALSE`);
