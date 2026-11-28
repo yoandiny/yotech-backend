@@ -2,10 +2,12 @@ import { query } from '../config/db.js';
 import { AccountingModel } from '../models/accountingModel.js';
 import { AccountingError, money, validateLines } from './accountingEngine.js';
 import { suggestValidatedPlan } from './accountSuggestion.js';
+import { resolveTransactionCash } from './paymentMethods.js';
 
 const SOURCE = 'finance';
 
 const ensureFinanceColumns = async () => {
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS auto_post BOOLEAN DEFAULT TRUE`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_status VARCHAR(20) DEFAULT 'unposted'`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_entry_id INTEGER`);
@@ -61,9 +63,10 @@ export const resolveRulePlan = async (transaction) => {
   }
 
   const cashAccounts = await AccountingModel.listCashAccounts();
-  const cash = cashAccounts.find((item) => Number(item.id) === Number(transaction.cash_account_id || rule.cash_account_id))
-    || cashAccounts.find((item) => item.kind === 'bank')
-    || cashAccounts[0];
+  const cash = resolveTransactionCash(
+    { ...transaction, cash_account_id: transaction.cash_account_id || rule.cash_account_id },
+    cashAccounts
+  );
   if (!cash) throw new AccountingError('Aucun compte de trésorerie n’est configuré.');
 
   const journals = await AccountingModel.listJournals();

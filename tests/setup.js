@@ -57,6 +57,7 @@ export async function setupTestDb() {
       total_amount DECIMAL(15, 2) DEFAULT 0,
       is_quote BOOLEAN DEFAULT FALSE,
       quote_number VARCHAR(50),
+      quote_status VARCHAR(20) DEFAULT 'final',
       prestations_details TEXT,
       general_conditions TEXT,
       currency VARCHAR(3) DEFAULT 'MGA'

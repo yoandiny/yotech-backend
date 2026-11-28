@@ -79,6 +79,19 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
   assert.equal(payout.transaction.category, 'Agents YoPack');
   assert.deepEqual(payout.entry.lines.map((line) => line.account_code).sort(), ['517', '622']);
 
+  const bankPayout = await postYopackEvent({
+    event_id: 'payout:test-0002',
+    event_type: 'AGENT_PAYOUT',
+    occurred_at: new Date().toISOString(),
+    amount: 30000,
+    currency: 'MGA',
+    reference: 'PAYOUT-TEST-0002',
+    agent_name: 'Agent Banque',
+    payment_method: 'transfer'
+  });
+  assert.equal(bankPayout.duplicate, false);
+  assert.deepEqual(bankPayout.entry.lines.map((line) => line.account_code).sort(), ['512', '622']);
+
   const cashAccounts = await AccountingModel.listCashAccounts();
   const providerCash = cashAccounts.find((account) => account.account_code === '517');
   assert.ok(providerCash);
@@ -98,5 +111,5 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
   const count = await pool.query(
     `SELECT COUNT(*)::int AS n FROM finances WHERE external_source = 'yopack'`
   );
-  assert.equal(count.rows[0].n, 3);
+  assert.equal(count.rows[0].n, 4);
 });

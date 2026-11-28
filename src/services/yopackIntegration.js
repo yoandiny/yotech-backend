@@ -2,11 +2,14 @@ import { query } from '../config/db.js';
 import { AccountingModel } from '../models/accountingModel.js';
 import { ClientModel, ensureClientsTable } from '../models/clientModel.js';
 import { AccountingError, money } from './accountingEngine.js';
+import { normalizePaymentMethod, pickCashAccountByMethod } from './paymentMethods.js';
 
 const EXTERNAL_SOURCE = 'yopack';
 const CASH_ACCOUNT_CODE = '517';
 const MVOLA_ACCOUNT_CODE = '5171';
 const ORANGE_ACCOUNT_CODE = '5172';
+const BANK_ACCOUNT_CODE = '512';
+const PETTY_CASH_ACCOUNT_CODE = '531';
 const REVENUE_ACCOUNT_CODE = '706';
 const EXPENSE_ACCOUNT_CODE = '622';
 const JOURNAL_CODE = 'BQ';
@@ -30,6 +33,8 @@ const ensureYopackSetup = async () => {
   if (!version) throw new AccountingError('Aucune version comptable active.');
 
   const codes = [
+    BANK_ACCOUNT_CODE,
+    PETTY_CASH_ACCOUNT_CODE,
     CASH_ACCOUNT_CODE,
     MVOLA_ACCOUNT_CODE,
     ORANGE_ACCOUNT_CODE,
@@ -46,26 +51,49 @@ const ensureYopackSetup = async () => {
     if (!byCode[code].is_postable) throw new AccountingError(`Compte ${code} non saisissable.`);
   }
 
+  const decorate = (row, account) => ({
+    ...row,
+    account_code: account.code,
+    account_name: account.name
+  });
+
   const ensureCashAccount = async (account, kind) => {
     const existing = (await query(
       `SELECT * FROM accounting_cash_accounts WHERE account_id = $1 ORDER BY id LIMIT 1`,
       [account.id]
     )).rows[0];
     if (!existing) {
-      return (await query(
+      const inserted = (await query(
         `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, $2, $3) RETURNING *`,
         [account.name, kind, account.id]
       )).rows[0];
+      return decorate(inserted, account);
     }
     if (existing.name !== account.name || existing.kind !== kind) {
-      return (await query(
+      const updated = (await query(
         `UPDATE accounting_cash_accounts SET name = $1, kind = $2 WHERE id = $3 RETURNING *`,
         [account.name, kind, existing.id]
       )).rows[0];
+      return decorate(updated, account);
     }
-    return existing;
+    return decorate(existing, account);
   };
 
+  const findOrCreateRegister = async (account, kind, preferredName) => {
+    const existing = (await query(
+      `SELECT * FROM accounting_cash_accounts WHERE account_id = $1 ORDER BY id LIMIT 1`,
+      [account.id]
+    )).rows[0];
+    if (existing) return decorate(existing, account);
+    const inserted = (await query(
+      `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, $2, $3) RETURNING *`,
+      [preferredName || account.name, kind, account.id]
+    )).rows[0];
+    return decorate(inserted, account);
+  };
+
+  const bankCash = await findOrCreateRegister(byCode[BANK_ACCOUNT_CODE], 'bank', 'Banque principale');
+  const pettyCash = await findOrCreateRegister(byCode[PETTY_CASH_ACCOUNT_CODE], 'cash', 'Caisse');
   const otherCash = await ensureCashAccount(byCode[CASH_ACCOUNT_CODE], 'other');
   const mvolaCash = await ensureCashAccount(byCode[MVOLA_ACCOUNT_CODE], 'mobile');
   const orangeCash = await ensureCashAccount(byCode[ORANGE_ACCOUNT_CODE], 'mobile');
@@ -79,7 +107,13 @@ const ensureYopackSetup = async () => {
   if (!journal) throw new AccountingError('Aucun journal BQ/OD configuré.');
 
   return {
-    cashAccounts: { other: otherCash, mvola: mvolaCash, orange: orangeCash },
+    cashAccounts: {
+      bank: bankCash,
+      cash: pettyCash,
+      other: otherCash,
+      mvola: mvolaCash,
+      orange: orangeCash
+    },
     revenueAccount: byCode[REVENUE_ACCOUNT_CODE],
     expenseAccount: byCode[EXPENSE_ACCOUNT_CODE],
     journal
@@ -120,14 +154,11 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
   const setup = await ensureYopackSetup();
   const isPayment = eventType === 'PAYMENT_RECEIVED';
   const sourceType = isPayment ? 'yopack_payment' : 'yopack_payout';
-  const method = String(event.payment_method || '').toUpperCase();
-  const selectedCash = isPayment
-    ? (method === 'MVOLA'
-        ? setup.cashAccounts.mvola
-        : method === 'ORANGE_MONEY'
-          ? setup.cashAccounts.orange
-          : setup.cashAccounts.other)
-    : setup.cashAccounts.other;
+  const selectedCash = pickCashAccountByMethod(
+    Object.values(setup.cashAccounts),
+    event.payment_method
+  ) || setup.cashAccounts.other;
+  const normalizedMethod = normalizePaymentMethod(event.payment_method);
 
   const occurredAt = event.occurred_at ? new Date(event.occurred_at) : new Date();
   if (Number.isNaN(occurredAt.getTime())) throw new AccountingError('occurred_at invalide.');
@@ -220,10 +251,11 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
          amount = $3,
          total_amount = $3,
          date_transaction = $4,
-         category = $5
-       WHERE id = $6
+         category = $5,
+         payment_method = $6
+       WHERE id = $7
        RETURNING *`,
-      [entry.id, label, amount, entryDate, financeValues.category, transaction.id]
+      [entry.id, label, amount, entryDate, financeValues.category, normalizedMethod, transaction.id]
     )).rows[0];
   } else {
     try {
@@ -233,19 +265,19 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
           category, is_invoice, currency, client_name, client_email, client_phone,
           invoice_number, cash_account_id, accounting_status, accounting_entry_id,
           auto_post, archived, external_source, external_id, client_id,
-          tax_rate, tax_amount, is_quote
+          payment_method, tax_rate, tax_amount, is_quote
         )
         VALUES (
           $1, $2, $2, $3, $4, $5, FALSE, 'MGA', $6, $7, $8,
           $9, $10, 'posted', $11, FALSE, FALSE, $12, $13, $14,
-          0, 0, FALSE
+          $15, 0, 0, FALSE
         )
         RETURNING *
       `, [
         label, amount, financeValues.type, entryDate, financeValues.category,
         financeValues.clientName, financeValues.clientEmail, financeValues.clientPhone,
         financeValues.invoiceNumber, selectedCash.id, entry.id,
-        EXTERNAL_SOURCE, externalId, financeValues.clientId
+        EXTERNAL_SOURCE, externalId, financeValues.clientId, normalizedMethod
       ])).rows[0];
     } catch (error) {
       if (error.code === '23505') {

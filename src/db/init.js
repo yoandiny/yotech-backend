@@ -207,6 +207,7 @@ export const initDb = async () => {
         tax_amount DECIMAL(15, 2) DEFAULT 0,
         total_amount DECIMAL(15, 2) DEFAULT 0,
         is_quote BOOLEAN DEFAULT FALSE,
+        payment_method VARCHAR(20),
         quote_number VARCHAR(50),
         quote_status VARCHAR(20) DEFAULT 'final',
         prestations_details TEXT,

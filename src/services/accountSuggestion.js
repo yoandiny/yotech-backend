@@ -1,6 +1,7 @@
 import { AccountingModel } from '../models/accountingModel.js';
 import { AccountingError, money, totalsOf, validateLines } from './accountingEngine.js';
 import { completeJson, isDeepSeekConfigured, deepSeekConfig } from './deepseek.js';
+import { resolveTransactionCash } from './paymentMethods.js';
 
 const SYSTEM_PROMPT = `Tu es un expert-comptable du Plan Comptable Général Madagascar 2005 (PCG 2005).
 À partir du contexte d'une transaction de trésorerie, tu proposes une écriture en partie double.
@@ -64,12 +65,7 @@ const catalogs = async () => {
   return { accounts, cashAccounts, journals };
 };
 
-const pickCash = (transaction, cashAccounts) => (
-  cashAccounts.find((item) => Number(item.id) === Number(transaction.cash_account_id))
-  || cashAccounts.find((item) => item.kind === 'bank')
-  || cashAccounts[0]
-  || null
-);
+const pickCash = (transaction, cashAccounts) => resolveTransactionCash(transaction, cashAccounts);
 
 const amountsOf = (transaction) => {
   const ht = money(transaction.amount);
@@ -95,14 +91,11 @@ export const hydrateSuggestion = (suggestion, { accounts, cashAccounts, journals
     if (account.is_postable === false) {
       throw new AccountingError(`Le compte ${code} n’est pas saisissable.`);
     }
-    let accountId = account.id;
-    if (transaction.cash_account_id && cash && cashCodes.has(code)) {
-      accountId = cash.account_id;
-    }
+    const isCashLine = cashCodes.has(code);
     return {
-      account_id: accountId,
-      account_code: account.code,
-      account_name: account.name,
+      account_id: isCashLine && cash ? cash.account_id : account.id,
+      account_code: isCashLine && cash ? cash.account_code : account.code,
+      account_name: isCashLine && cash ? (cash.account_name || cash.name) : account.name,
       debit: money(line.debit),
       credit: money(line.credit),
       label: line.label || transaction.description || 'Transaction',
@@ -159,7 +152,8 @@ export const suggestValidatedPlan = async (transaction) => {
       currency: transaction.currency || 'MGA',
       client_id: transaction.client_id || null,
       invoice_number: transaction.invoice_number || null,
-      cash_account_id: transaction.cash_account_id || null
+      cash_account_id: transaction.cash_account_id || null,
+      payment_method: transaction.payment_method || null
     },
     cash_accounts: cashAccounts.map((item) => ({
       id: item.id,

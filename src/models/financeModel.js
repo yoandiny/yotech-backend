@@ -182,13 +182,15 @@ export const FinanceModel = {
 
     // Ensure the category column exists
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
 
-    const { 
-      description, 
-      amount, 
-      type, 
+    const {
+      description,
+      amount,
+      type,
       date,
       category,
+      payment_method,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -231,9 +233,9 @@ export const FinanceModel = {
         client_nif, client_stat, client_email, client_phone, 
         due_date, tax_rate, tax_amount, total_amount,
         is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
-        client_id
+        client_id, payment_method
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING *
     `;
     const result = await query(sql, [
@@ -243,7 +245,8 @@ export const FinanceModel = {
       client_nif, client_stat, client_email, client_phone,
       due_date || null, tax_rate, tax_amount, total_amount,
       is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
-      linkedClient?.id || null
+      linkedClient?.id || null,
+      payment_method ? String(payment_method).slice(0, 20) : null
     ]);
     return result.rows[0];
   },
@@ -255,13 +258,15 @@ export const FinanceModel = {
 
     // Ensure the category column exists
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
 
-    const { 
-      description, 
-      amount, 
-      type, 
+    const {
+      description,
+      amount,
+      type,
       date,
       category,
+      payment_method,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -322,8 +327,9 @@ export const FinanceModel = {
         prestations_details = $21,
         general_conditions = $22,
         currency = $23,
-        client_id = $24
-      WHERE id = $25
+        client_id = $24,
+        payment_method = $25
+      WHERE id = $26
       RETURNING *
     `;
     const result = await query(sql, [
@@ -334,6 +340,7 @@ export const FinanceModel = {
       due_date || null, parsedTaxRate, tax_amount, total_amount,
       is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
       linkedClient?.id || null,
+      payment_method ? String(payment_method).slice(0, 20) : null,
       id
     ]);
     return result.rows[0];

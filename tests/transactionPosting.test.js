@@ -7,13 +7,16 @@ import { setDeepSeekTransport } from '../src/services/deepseek.js';
 let container;
 let pool;
 let AccountingModel;
+let FinanceModel;
 let posting;
 
-const insertFinance = async ({ description, amount, type, category }) => {
+const insertFinance = async ({ description, amount, type, category, paymentMethod = null }) => {
   const result = await pool.query(
-    `INSERT INTO finances (description, amount, type_transaction, date_transaction, category, total_amount)
-     VALUES ($1,$2,$3,CURRENT_DATE,$4,$2) RETURNING *`,
-    [description, amount, type, category]
+    `INSERT INTO finances (
+       description, amount, type_transaction, date_transaction, category, total_amount, payment_method
+     )
+     VALUES ($1,$2,$3,CURRENT_DATE,$4,$2,$5) RETURNING *`,
+    [description, amount, type, category, paymentMethod]
   );
   return result.rows[0];
 };
@@ -23,6 +26,7 @@ before(async () => {
   container = setup.container;
   pool = setup.pool;
   AccountingModel = (await import('../src/models/accountingModel.js')).AccountingModel;
+  FinanceModel = (await import('../src/models/financeModel.js')).FinanceModel;
   posting = await import('../src/services/transactionPosting.js');
   await AccountingModel.ensure();
   await pool.query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
@@ -153,4 +157,51 @@ test('acompte devis : débit du moyen de paiement, crédit 4191', async () => {
     () => posting.resolveQuoteReceiptPlan(receipt, null),
     AccountingError
   );
+});
+
+test('méthode de paiement : le compte de trésorerie suit Espèce, Virement, Mvola et Orange Money', async () => {
+  const cases = [
+    { label: 'Espèce', method: 'cash', code: '531' },
+    { label: 'Virement', method: 'transfer', code: '512' },
+    { label: 'Mvola', method: 'mvola', code: '5171' },
+    { label: 'Orange Money', method: 'orange_money', code: '5172' }
+  ];
+
+  for (const item of cases) {
+    const transaction = await insertFinance({
+      description: `Prestation ${item.label}`,
+      amount: 10000,
+      type: 'revenu',
+      category: 'Développement Web',
+      paymentMethod: item.method
+    });
+    const posted = await posting.syncFinanceAccounting(transaction, { autoPost: true });
+    assert.equal(posted.accounting_status, 'posted');
+    const entry = await AccountingModel.getEntry(posted.accounting_entry_id);
+    const cashLine = entry.lines.find((line) => Number(line.debit) > 0);
+    assert.equal(cashLine.account_code, item.code);
+  }
+});
+
+test('la méthode de paiement est enregistrée lors de la modification d’une transaction', async () => {
+  const transaction = await insertFinance({
+    description: 'Paiement initial',
+    amount: 5000,
+    type: 'revenu',
+    category: 'Développement Web',
+    paymentMethod: 'cash'
+  });
+
+  const updated = await FinanceModel.updateTransaction(transaction.id, {
+    description: 'Paiement via Mvola',
+    amount: 5000,
+    type: 'revenu',
+    date: new Date().toISOString().slice(0, 10),
+    category: 'Développement Web',
+    payment_method: 'mvola',
+    currency: 'MGA',
+    is_invoice: false
+  });
+
+  assert.equal(updated.payment_method, 'mvola');
 });
