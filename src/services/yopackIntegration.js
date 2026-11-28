@@ -5,6 +5,8 @@ import { AccountingError, money } from './accountingEngine.js';
 
 const EXTERNAL_SOURCE = 'yopack';
 const CASH_ACCOUNT_CODE = '517';
+const MVOLA_ACCOUNT_CODE = '5171';
+const ORANGE_ACCOUNT_CODE = '5172';
 const REVENUE_ACCOUNT_CODE = '706';
 const EXPENSE_ACCOUNT_CODE = '622';
 const JOURNAL_CODE = 'BQ';
@@ -27,7 +29,13 @@ const ensureYopackSetup = async () => {
   )).rows[0];
   if (!version) throw new AccountingError('Aucune version comptable active.');
 
-  const codes = [CASH_ACCOUNT_CODE, REVENUE_ACCOUNT_CODE, EXPENSE_ACCOUNT_CODE];
+  const codes = [
+    CASH_ACCOUNT_CODE,
+    MVOLA_ACCOUNT_CODE,
+    ORANGE_ACCOUNT_CODE,
+    REVENUE_ACCOUNT_CODE,
+    EXPENSE_ACCOUNT_CODE
+  ];
   const accounts = (await query(
     `SELECT * FROM accounting_accounts WHERE version_id = $1 AND code = ANY($2::text[])`,
     [version.id, codes]
@@ -38,21 +46,29 @@ const ensureYopackSetup = async () => {
     if (!byCode[code].is_postable) throw new AccountingError(`Compte ${code} non saisissable.`);
   }
 
-  let cash = (await query(
-    `SELECT * FROM accounting_cash_accounts WHERE account_id = $1 ORDER BY id LIMIT 1`,
-    [byCode[CASH_ACCOUNT_CODE].id]
-  )).rows[0];
-  if (!cash) {
-    cash = (await query(
-      `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, 'other', $2) RETURNING *`,
-      [byCode[CASH_ACCOUNT_CODE].name, byCode[CASH_ACCOUNT_CODE].id]
+  const ensureCashAccount = async (account, kind) => {
+    const existing = (await query(
+      `SELECT * FROM accounting_cash_accounts WHERE account_id = $1 ORDER BY id LIMIT 1`,
+      [account.id]
     )).rows[0];
-  } else if (cash.name !== byCode[CASH_ACCOUNT_CODE].name || cash.kind !== 'other') {
-    cash = (await query(
-      `UPDATE accounting_cash_accounts SET name = $1, kind = 'other' WHERE id = $2 RETURNING *`,
-      [byCode[CASH_ACCOUNT_CODE].name, cash.id]
-    )).rows[0];
-  }
+    if (!existing) {
+      return (await query(
+        `INSERT INTO accounting_cash_accounts (name, kind, account_id) VALUES ($1, $2, $3) RETURNING *`,
+        [account.name, kind, account.id]
+      )).rows[0];
+    }
+    if (existing.name !== account.name || existing.kind !== kind) {
+      return (await query(
+        `UPDATE accounting_cash_accounts SET name = $1, kind = $2 WHERE id = $3 RETURNING *`,
+        [account.name, kind, existing.id]
+      )).rows[0];
+    }
+    return existing;
+  };
+
+  const otherCash = await ensureCashAccount(byCode[CASH_ACCOUNT_CODE], 'other');
+  const mvolaCash = await ensureCashAccount(byCode[MVOLA_ACCOUNT_CODE], 'mobile');
+  const orangeCash = await ensureCashAccount(byCode[ORANGE_ACCOUNT_CODE], 'mobile');
 
   const journal = (await query(
     `SELECT * FROM accounting_journals WHERE code = $1 LIMIT 1`,
@@ -63,7 +79,7 @@ const ensureYopackSetup = async () => {
   if (!journal) throw new AccountingError('Aucun journal BQ/OD configuré.');
 
   return {
-    cash,
+    cashAccounts: { other: otherCash, mvola: mvolaCash, orange: orangeCash },
     revenueAccount: byCode[REVENUE_ACCOUNT_CODE],
     expenseAccount: byCode[EXPENSE_ACCOUNT_CODE],
     journal
@@ -104,6 +120,14 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
   const setup = await ensureYopackSetup();
   const isPayment = eventType === 'PAYMENT_RECEIVED';
   const sourceType = isPayment ? 'yopack_payment' : 'yopack_payout';
+  const method = String(event.payment_method || '').toUpperCase();
+  const selectedCash = isPayment
+    ? (method === 'MVOLA'
+        ? setup.cashAccounts.mvola
+        : method === 'ORANGE_MONEY'
+          ? setup.cashAccounts.orange
+          : setup.cashAccounts.other)
+    : setup.cashAccounts.other;
 
   const occurredAt = event.occurred_at ? new Date(event.occurred_at) : new Date();
   if (Number.isNaN(occurredAt.getTime())) throw new AccountingError('occurred_at invalide.');
@@ -121,12 +145,12 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
   if (!entry || entry.status === 'draft') {
     const lines = isPayment
       ? [
-          { account_id: setup.cash.account_id, debit: amount, credit: 0, label: 'Encaissement YoPack' },
+          { account_id: selectedCash.account_id, debit: amount, credit: 0, label: 'Encaissement YoPack' },
           { account_id: setup.revenueAccount.id, debit: 0, credit: amount, label: 'Produits YoPack' }
         ]
       : [
           { account_id: setup.expenseAccount.id, debit: amount, credit: 0, label: 'Commissions agents YoPack' },
-          { account_id: setup.cash.account_id, debit: 0, credit: amount, label: 'Paiement agent YoPack' }
+          { account_id: selectedCash.account_id, debit: 0, credit: amount, label: 'Paiement agent YoPack' }
         ];
 
     const draft = await AccountingModel.saveDraft({
@@ -220,7 +244,7 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
       `, [
         label, amount, financeValues.type, entryDate, financeValues.category,
         financeValues.clientName, financeValues.clientEmail, financeValues.clientPhone,
-        financeValues.invoiceNumber, setup.cash.id, entry.id,
+        financeValues.invoiceNumber, selectedCash.id, entry.id,
         EXTERNAL_SOURCE, externalId, financeValues.clientId
       ])).rows[0];
     } catch (error) {
@@ -241,5 +265,5 @@ export const postYopackEvent = async (event = {}, actorId = null) => {
     }
   }
 
-  return { duplicate: false, transaction, entry, cash_account: setup.cash };
+  return { duplicate: false, transaction, entry, cash_account: selectedCash };
 };

@@ -30,6 +30,7 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
     currency: 'MGA',
     reference: 'PAY-TEST-0001',
     invoice_number: 'YP-INV-0001',
+    payment_method: 'ORANGE_MONEY',
     client_name: 'Client YoPack',
     client_email: 'client@yopack.test',
     client_phone: '0340000000'
@@ -42,11 +43,24 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
   assert.equal(payment.transaction.external_source, 'yopack');
   assert.equal(payment.transaction.external_id, 'payment:test-0001');
   assert.equal(payment.entry.status, 'posted');
-  assert.deepEqual(payment.entry.lines.map((line) => line.account_code).sort(), ['517', '706']);
+  assert.deepEqual(payment.entry.lines.map((line) => line.account_code).sort(), ['5172', '706']);
 
   const duplicate = await postYopackEvent(paymentEvent);
   assert.equal(duplicate.duplicate, true);
   assert.equal(duplicate.entry.id, payment.entry.id);
+
+  const mvolaPayment = await postYopackEvent({
+    event_id: 'payment:test-0002',
+    event_type: 'PAYMENT_RECEIVED',
+    occurred_at: new Date().toISOString(),
+    amount: 25000,
+    currency: 'MGA',
+    reference: 'PAY-TEST-0002',
+    payment_method: 'MVOLA',
+    client_name: 'Client Mvola'
+  });
+  assert.equal(mvolaPayment.duplicate, false);
+  assert.deepEqual(mvolaPayment.entry.lines.map((line) => line.account_code).sort(), ['5171', '706']);
 
   const payout = await postYopackEvent({
     event_id: 'payout:test-0001',
@@ -71,8 +85,18 @@ test('intégration YoPack : encaissement et paiement agent comptabilisés, idemp
   assert.equal(providerCash.name, 'Autres organismes financiers');
   assert.equal(providerCash.kind, 'other');
 
+  const mvolaCash = cashAccounts.find((account) => account.account_code === '5171');
+  assert.ok(mvolaCash);
+  assert.equal(mvolaCash.name, 'Mvola');
+  assert.equal(mvolaCash.kind, 'mobile');
+
+  const orangeCash = cashAccounts.find((account) => account.account_code === '5172');
+  assert.ok(orangeCash);
+  assert.equal(orangeCash.name, 'Orange Money');
+  assert.equal(orangeCash.kind, 'mobile');
+
   const count = await pool.query(
     `SELECT COUNT(*)::int AS n FROM finances WHERE external_source = 'yopack'`
   );
-  assert.equal(count.rows[0].n, 2);
+  assert.equal(count.rows[0].n, 3);
 });

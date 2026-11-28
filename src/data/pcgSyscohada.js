@@ -119,6 +119,8 @@ export const PCG_ACCOUNTS = [
   acc('512', 'Banques comptes courants', 'ASSET_CASH', { parent_code: '51', treasury_kind: 'bank' }),
   acc('513', 'Caisse du Trésor Public et établissements publics', 'ASSET_CASH', { parent_code: '51' }),
   acc('517', 'Autres organismes financiers', 'ASSET_CASH', { parent_code: '51' }),
+  acc('5171', 'Mvola', 'ASSET_CASH', { parent_code: '517', treasury_kind: 'mobile' }),
+  acc('5172', 'Orange Money', 'ASSET_CASH', { parent_code: '517', treasury_kind: 'mobile' }),
   acc('518', 'Intérêts courus', 'ASSET_CASH', { parent_code: '51' }),
   acc('519', 'Concours bancaires courants', 'LIABILITY_FINANCIAL', { parent_code: '51', balance_nature: 'credit' }),
   acc('52', 'Instruments de trésorerie', 'ASSET_CASH', { parent_code: '5' }),

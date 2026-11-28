@@ -459,6 +459,19 @@ const seedReferential = async () => {
     }
   }
 
+  for (const [code, name] of [['5171', 'Mvola'], ['5172', 'Orange Money']]) {
+    const accountId = byCode[code];
+    if (!accountId) continue;
+    await query(
+      `INSERT INTO accounting_cash_accounts (name, kind, account_id)
+       SELECT $1, 'mobile', $2
+       WHERE NOT EXISTS (
+         SELECT 1 FROM accounting_cash_accounts WHERE account_id = $2
+       )`,
+      [name, accountId]
+    );
+  }
+
   const periodCount = await query('SELECT COUNT(*)::int AS n FROM accounting_periods');
   if (periodCount.rows[0].n === 0) {
     const year = new Date().getFullYear();
