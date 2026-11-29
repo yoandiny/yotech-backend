@@ -3,12 +3,18 @@ const DEFAULT_POSITIONS = {
   yotech: { x: 0.55, y: 0.80, w: 0.32, h: 0.08 }
 };
 
+const erpPublicUrl = () => {
+  const configured = String(process.env.ERP_PUBLIC_URL || process.env.FRONTEND_URL || '').trim().replace(/\/$/, '');
+  if (!configured || /erp\.yotech\.mg/i.test(configured)) return 'https://yotech.mg';
+  return configured;
+};
+
 export const docusealConfig = () => ({
   url: String(process.env.DOCUSEAL_URL || 'https://docuseal.yotech.mg').replace(/\/$/, ''),
   token: String(process.env.DOCUSEAL_API_TOKEN || '').trim(),
   yotechEmail: String(process.env.DOCUSEAL_YOTECH_EMAIL || '').trim(),
   webhookSecret: String(process.env.DOCUSEAL_WEBHOOK_SECRET || '').trim(),
-  publicAppUrl: String(process.env.ERP_PUBLIC_URL || process.env.FRONTEND_URL || 'https://erp.yotech.mg').replace(/\/$/, '')
+  publicAppUrl: erpPublicUrl()
 });
 
 export const isDocusealConfigured = () => Boolean(docusealConfig().token);
