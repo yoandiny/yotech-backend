@@ -1,6 +1,7 @@
 import { query } from '../config/db.js';
 import { ensureClientsTable } from '../models/clientModel.js';
 import { ensureAccountingSchema } from '../models/accountingModel.js';
+import { ensureSigningsTable } from '../models/signingModel.js';
 
 const migrateQuotesFromFinances = async () => {
   await query(`
@@ -350,6 +351,7 @@ export const initDb = async () => {
     await migrateQuotesFromFinances();
     await ensureClientsTable();
     await ensureAccountingSchema();
+    await ensureSigningsTable();
   } catch (error) {
     console.error('Error initializing database:', error);
   }

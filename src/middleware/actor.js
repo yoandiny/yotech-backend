@@ -29,6 +29,8 @@ export const attachActor = async (req, _res, next) => {
     }
     req.actor = {
       ...(dbUser || {}),
+      email: dbUser?.email || tokenPayload.email || tokenPayload.preferred_username || null,
+      display_name: dbUser?.display_name || tokenPayload.displayName || tokenPayload.name || dbUser?.username || null,
       role: appRole,
       casdoor_roles: roleNames
     };
