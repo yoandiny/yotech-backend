@@ -11,6 +11,8 @@ import {
   setGoal,
   getSettings,
   updateSettings,
+  uploadExpenseReceipt,
+  getExpenseReceiptUrl,
   getYopackApiKey,
   generateYopackApiKey,
   revokeYopackApiKey,
@@ -28,6 +30,7 @@ import {
   acceptQuote,
   duplicateQuote
 } from '../controllers/financeController.js';
+import { uploadReceiptMiddleware } from '../middleware/uploadReceipt.js';
 
 const router = express.Router();
 
@@ -51,6 +54,8 @@ router.post('/quotes/suggest-prestations', suggestQuotePrestations);
 router.post('/quotes/:id/accept', acceptQuote);
 router.post('/quotes/:id/duplicate', duplicateQuote);
 router.delete('/quotes/:id', deleteQuote);
+router.post('/attachments', uploadReceiptMiddleware, uploadExpenseReceipt);
+router.get('/:id/attachment', getExpenseReceiptUrl);
 router.post('/:id/invoice', invoiceTransaction);
 router.get('/:id/pdf', generateInvoicePDF);
 router.get('/:id/invoice-data', getInvoiceFormData);

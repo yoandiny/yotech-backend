@@ -1,10 +1,25 @@
 import { FinanceModel } from '../models/financeModel.js';
+import { storageService, StorageError } from '../services/storageService.js';
 import { MissionModel } from '../models/missionModel.js';
 import { handleFinanceDelete, postFinanceTransaction, postMissionBalance, postQuoteReceipt, syncFinanceAccounting } from '../services/transactionPosting.js';
 import { suggestPrestationsList } from '../services/quoteDrafting.js';
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
+
+const validateJustificatif = (body) => {
+  if (!body?.justificatif) return;
+  if (body.type !== 'dépense') {
+    const error = new Error('Un justificatif ne peut être joint qu’à une dépense.');
+    error.status = 400;
+    throw error;
+  }
+  if (!body.justificatif.key) {
+    const error = new Error('Justificatif invalide.');
+    error.status = 400;
+    throw error;
+  }
+};
 
 export const getStats = async (req, res) => {
   try {
@@ -83,6 +98,7 @@ const isQuotePayload = (transaction, body) =>
 
 export const createTransaction = async (req, res) => {
   try {
+    validateJustificatif(req.body);
     const transaction = await FinanceModel.addTransaction(req.body);
     if (isQuotePayload(transaction, req.body)) {
       return res.status(201).json(transaction);
@@ -114,9 +130,28 @@ export const getHistory = async (req, res) => {
 export const updateTransaction = async (req, res) => {
   try {
     const { id } = req.params;
+    const isQuote = Boolean(req.body?.is_quote);
+    let existing = null;
+
+    if (!isQuote) {
+      existing = await FinanceModel.getTransactionById(id);
+      if (!existing) {
+        return res.status(404).json({ error: 'Transaction introuvable' });
+      }
+      if (req.body.justificatif === undefined && existing.justificatif) {
+        req.body.justificatif = existing.justificatif;
+      }
+    }
+
+    validateJustificatif(req.body);
     const transaction = await FinanceModel.updateTransaction(id, req.body);
     if (!transaction) {
       return res.status(404).json({ error: 'Transaction introuvable' });
+    }
+    if (existing?.justificatif?.key && existing.justificatif.key !== transaction.justificatif?.key) {
+      storageService.deleteReceipt(existing.justificatif.key).catch((error) => {
+        console.warn('Impossible de supprimer l’ancien justificatif S3:', error.message);
+      });
     }
     if (isQuotePayload(transaction, req.body)) return res.json(transaction);
     const synced = await syncFinanceAccounting(
@@ -142,6 +177,11 @@ export const deleteTransaction = async (req, res) => {
     }
     await handleFinanceDelete(existing, req.actor?.id);
     const deleted = await FinanceModel.delete(id);
+    if (existing.justificatif?.key) {
+      storageService.deleteReceipt(existing.justificatif.key).catch((error) => {
+        console.warn('Impossible de supprimer le justificatif S3:', error.message);
+      });
+    }
     res.json({ message: 'Transaction deleted successfully', deleted });
   } catch (error) {
     console.error('Error deleting transaction:', error);
@@ -390,6 +430,49 @@ export const updateSettings = async (req, res) => {
   } catch (error) {
     console.error('Error updating settings:', error);
     res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+export const uploadExpenseReceipt = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'Aucun fichier reçu.' });
+    }
+    const uploaded = await storageService.uploadReceipt(req.file);
+    const url = await storageService.getReceiptUrl(uploaded.key);
+    return res.status(201).json({ ...uploaded, url });
+  } catch (error) {
+    if (error instanceof StorageError || error.status) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+    console.error('Error uploading expense receipt:', error);
+    return res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+export const getExpenseReceiptUrl = async (req, res) => {
+  try {
+    const transaction = await FinanceModel.getTransactionById(req.params.id);
+    if (!transaction) {
+      return res.status(404).json({ error: 'Transaction introuvable' });
+    }
+    const justificatif = transaction.justificatif;
+    if (!justificatif?.key) {
+      return res.status(404).json({ error: 'Aucun justificatif pour cette transaction.' });
+    }
+    const url = await storageService.getReceiptUrl(justificatif.key);
+    return res.json({
+      url,
+      name: justificatif.name || null,
+      mime: justificatif.mime || null,
+      size: justificatif.size || 0
+    });
+  } catch (error) {
+    if (error instanceof StorageError || error.status) {
+      return res.status(error.status || 400).json({ error: error.message });
+    }
+    console.error('Error fetching expense receipt:', error);
+    return res.status(500).json({ error: 'Internal Server Error' });
   }
 };
 

@@ -205,3 +205,39 @@ test('la méthode de paiement est enregistrée lors de la modification d’une t
 
   assert.equal(updated.payment_method, 'mvola');
 });
+
+test('justificatif de dépense : stockage des métadonnées et suppression logique', async () => {
+  const base = {
+    description: 'Achat de fournitures',
+    amount: 12000,
+    type: 'dépense',
+    date: new Date().toISOString().slice(0, 10),
+    category: 'Fournitures & Consommables',
+    payment_method: 'cash',
+    currency: 'MGA',
+    is_invoice: false
+  };
+
+  const created = await FinanceModel.addTransaction({
+    ...base,
+    justificatif: {
+      key: 'expenses/2026/11/facture.pdf',
+      name: 'facture.pdf',
+      mime: 'application/pdf',
+      size: 2048,
+      url: 'https://s3.example/expired'
+    }
+  });
+  assert.equal(created.justificatif.key, 'expenses/2026/11/facture.pdf');
+  assert.equal(created.justificatif.name, 'facture.pdf');
+  assert.equal(created.justificatif.url, undefined);
+
+  const updated = await FinanceModel.updateTransaction(created.id, {
+    ...base,
+    justificatif: { key: 'expenses/2026/11/facture-2.pdf', name: 'facture-2.pdf', mime: 'application/pdf', size: 4096 }
+  });
+  assert.equal(updated.justificatif.key, 'expenses/2026/11/facture-2.pdf');
+
+  const cleared = await FinanceModel.updateTransaction(created.id, { ...base, justificatif: null });
+  assert.equal(cleared.justificatif, null);
+});

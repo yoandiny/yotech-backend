@@ -208,6 +208,7 @@ export const initDb = async () => {
         total_amount DECIMAL(15, 2) DEFAULT 0,
         is_quote BOOLEAN DEFAULT FALSE,
         payment_method VARCHAR(20),
+        justificatif JSONB,
         quote_number VARCHAR(50),
         quote_status VARCHAR(20) DEFAULT 'final',
         prestations_details TEXT,

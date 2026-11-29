@@ -4,6 +4,16 @@ import { ClientModel, ensureClientsTable } from './clientModel.js';
 
 const asQuote = (row) => (row ? { ...row, is_quote: true, id_transaction: row.id } : row);
 
+const sanitizeJustificatif = (value) => {
+  if (!value || !value.key) return null;
+  return {
+    key: String(value.key).slice(0, 512),
+    name: value.name ? String(value.name).slice(0, 255) : null,
+    mime: value.mime ? String(value.mime).slice(0, 100) : null,
+    size: Number(value.size) || 0
+  };
+};
+
 const buildNextInvoiceNumber = (invoiceNumber) => {
   const match = String(invoiceNumber || '').match(/^(.*?)(\d+)$/);
   if (!match) return null;
@@ -183,6 +193,7 @@ export const FinanceModel = {
     // Ensure the category column exists
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
 
     const {
       description,
@@ -191,6 +202,7 @@ export const FinanceModel = {
       date,
       category,
       payment_method,
+      justificatif,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -220,7 +232,8 @@ export const FinanceModel = {
       client_nif,
       client_stat
     });
-    
+
+    const justificatifData = sanitizeJustificatif(justificatif);
     const applyTax = Boolean(is_invoice || is_quote || data.apply_tax);
     const tax_amount = applyTax ? (Number(amount) * Number(tax_rate) / 100) : 0;
     const total_amount = applyTax ? (Number(amount) + tax_amount) : amount;
@@ -233,9 +246,9 @@ export const FinanceModel = {
         client_nif, client_stat, client_email, client_phone, 
         due_date, tax_rate, tax_amount, total_amount,
         is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
-        client_id, payment_method
+        client_id, payment_method, justificatif
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb)
       RETURNING *
     `;
     const result = await query(sql, [
@@ -246,7 +259,8 @@ export const FinanceModel = {
       due_date || null, tax_rate, tax_amount, total_amount,
       is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
       linkedClient?.id || null,
-      payment_method ? String(payment_method).slice(0, 20) : null
+      payment_method ? String(payment_method).slice(0, 20) : null,
+      justificatifData ? JSON.stringify(justificatifData) : null
     ]);
     return result.rows[0];
   },
@@ -259,6 +273,7 @@ export const FinanceModel = {
     // Ensure the category column exists
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
 
     const {
       description,
@@ -267,6 +282,7 @@ export const FinanceModel = {
       date,
       category,
       payment_method,
+      justificatif,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -297,6 +313,7 @@ export const FinanceModel = {
       client_stat
     });
 
+    const justificatifData = sanitizeJustificatif(justificatif);
     const parsedAmount = parseFloat(amount) || 0;
     const parsedTaxRate = parseFloat(tax_rate) || 0;
     const tax_amount = (is_invoice || is_quote) ? (parsedAmount * parsedTaxRate / 100) : 0;
@@ -328,8 +345,9 @@ export const FinanceModel = {
         general_conditions = $22,
         currency = $23,
         client_id = $24,
-        payment_method = $25
-      WHERE id = $26
+        payment_method = $25,
+        justificatif = $26::jsonb
+      WHERE id = $27
       RETURNING *
     `;
     const result = await query(sql, [
@@ -341,6 +359,7 @@ export const FinanceModel = {
       is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
       linkedClient?.id || null,
       payment_method ? String(payment_method).slice(0, 20) : null,
+      justificatifData ? JSON.stringify(justificatifData) : null,
       id
     ]);
     return result.rows[0];

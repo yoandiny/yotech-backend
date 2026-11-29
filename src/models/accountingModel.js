@@ -247,6 +247,7 @@ export const ensureAccountingSchema = async () => {
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_error TEXT`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS cash_account_id INTEGER`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS archived BOOLEAN DEFAULT FALSE`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS external_source VARCHAR(40)`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS external_id VARCHAR(120)`);
