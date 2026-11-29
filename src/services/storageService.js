@@ -28,9 +28,13 @@ const ALLOWED_MIME = {
 
 let cachedClient = null;
 let cachedSignature = '';
+let resolvedRegion = '';
 
+// S3 est mondial mais les requêtes doivent viser la région du bucket.
+// us-east-1 est la région par défaut ; une région erronée provoque un
+// PermanentRedirect (HTTP 301) avec l'endpoint correct dans l'en-tête.
 const readConfig = () => ({
-  region: process.env.AWS_REGION || '',
+  region: process.env.AWS_REGION || 'us-east-1',
   accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
   bucket: process.env.AWS_S3_BUCKET || '',
@@ -40,16 +44,19 @@ const readConfig = () => ({
 
 const isConfigured = () => {
   const config = readConfig();
-  return Boolean(config.region && config.accessKeyId && config.secretAccessKey && config.bucket);
+  return Boolean(config.accessKeyId && config.secretAccessKey && config.bucket);
 };
+
+const currentRegion = (config) => resolvedRegion || config.region;
 
 const getClient = () => {
   if (!isConfigured()) return null;
   const config = readConfig();
-  const signature = JSON.stringify(config);
+  const region = currentRegion(config);
+  const signature = JSON.stringify({ ...config, region });
   if (!cachedClient || signature !== cachedSignature) {
     cachedClient = new S3Client({
-      region: config.region,
+      region,
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey
@@ -60,6 +67,32 @@ const getClient = () => {
     cachedSignature = signature;
   }
   return cachedClient;
+};
+
+const regionFromRedirect = (error) => {
+  if (!error) return null;
+  if (error.name !== 'PermanentRedirect' && error.$metadata?.httpStatusCode !== 301) return null;
+  const headers = error.$response?.headers || {};
+  const header = headers['x-amz-bucket-region'] || headers['X-Amz-Bucket-Region'];
+  if (header) return header;
+  const endpoint = String(error.Endpoint || '');
+  if (endpoint === 's3.amazonaws.com') return 'us-east-1';
+  const match = endpoint.match(/^s3[.-]([a-z0-9-]+)\.amazonaws\.com(?:\.cn)?$/);
+  return match?.[1] || null;
+};
+
+const send = async (command) => {
+  const config = readConfig();
+  try {
+    return await getClient().send(command);
+  } catch (error) {
+    const region = regionFromRedirect(error);
+    if (!region || region === currentRegion(config)) throw error;
+    resolvedRegion = region;
+    cachedClient = null;
+    console.warn(`[storage] Région S3 corrigée (${config.region} → ${region}) après une redirection.`);
+    return getClient().send(command);
+  }
 };
 
 const assertConfigured = () => {
@@ -96,7 +129,7 @@ export const storageService = {
     const key = `expenses/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${randomUUID()}.${extension}`;
     const name = sanitizeFileName(file.originalname);
 
-    await getClient().send(new PutObjectCommand({
+    await send(new PutObjectCommand({
       Bucket: config.bucket,
       Key: key,
       Body: file.buffer,
@@ -126,6 +159,6 @@ export const storageService = {
   async deleteReceipt(key) {
     if (!key || !isConfigured()) return;
     const config = readConfig();
-    await getClient().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
+    await send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
   }
 };
