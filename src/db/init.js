@@ -328,11 +328,9 @@ export const initDb = async () => {
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_created_at TIMESTAMPTZ`);
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_required BOOLEAN DEFAULT FALSE`);
 
-    await query(`
-      INSERT INTO settings (company_name, company_address, company_nif, company_stat, company_email, company_phone, tax_rate)
-      VALUES ('Votre Entreprise', 'Adresse de l''entreprise', '', '', '', '', 20.00)
-      ON CONFLICT DO NOTHING
-    `);
+    // Aucune ligne `settings` n'est créée au démarrage : les paramètres société
+    // sont créés par l'utilisateur lors du premier enregistrement. La table est
+    // limitée à une seule ligne par l'index unique `settings_singleton_one_row`.
 
     await query(`
       CREATE TABLE IF NOT EXISTS shares (

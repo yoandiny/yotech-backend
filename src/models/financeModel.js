@@ -2,6 +2,18 @@ import { randomBytes } from 'node:crypto';
 import { query } from '../config/db.js';
 import { ClientModel, ensureClientsTable } from './clientModel.js';
 
+// Les anciennes versions inséraient une ligne `settings` par défaut à chaque
+// démarrage. On cible donc explicitement la ligne société réelle (non vide, la
+// plus récente) au lieu d'un LIMIT 1 non déterministe.
+const SETTINGS_ROW = `(
+  SELECT id FROM settings
+  ORDER BY
+    CASE WHEN COALESCE(company_name, '') IN ('', 'Votre Entreprise') THEN 1 ELSE 0 END,
+    updated_at DESC NULLS LAST,
+    id DESC
+  LIMIT 1
+)`;
+
 const asQuote = (row) => (row ? { ...row, is_quote: true, id_transaction: row.id } : row);
 
 const sanitizeJustificatif = (value) => {
@@ -486,11 +498,21 @@ export const FinanceModel = {
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key VARCHAR(128)`);
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_created_at TIMESTAMPTZ`);
     await query(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS yopack_api_key_required BOOLEAN DEFAULT FALSE`);
+    // Une seule ligne de paramètres société. Sur une base historique contenant
+    // encore des doublons, l'index est créé dès que la table est nettoyée.
+    await query(`
+      DO $$
+      BEGIN
+        IF (SELECT COUNT(*) FROM settings) <= 1 THEN
+          CREATE UNIQUE INDEX IF NOT EXISTS settings_singleton_one_row ON settings ((true));
+        END IF;
+      END $$;
+    `);
   },
 
   getSettings: async () => {
     await FinanceModel.ensureSettingsColumns();
-    const result = await query('SELECT * FROM settings LIMIT 1');
+    const result = await query(`SELECT * FROM settings WHERE id = ${SETTINGS_ROW}`);
     const row = result.rows[0];
     if (!row) return row;
     const { yopack_api_key, yopack_api_key_created_at, yopack_api_key_required, ...settings } = row;
@@ -514,32 +536,44 @@ export const FinanceModel = {
       company_share_count
     } = data;
     
-    const sql = `
-      UPDATE settings SET 
-        company_name = $1,
-        company_address = $2,
-        company_nif = $3,
-        company_stat = $4,
-        company_rcs = $5,
-        company_email = $6,
-        company_phone = $7,
-        tax_rate = $8,
-        company_legal_form = $9,
-        company_capital = $10,
-        company_share_count = $11,
-        updated_at = CURRENT_TIMESTAMP
-      WHERE id = (SELECT id FROM settings LIMIT 1)
-      RETURNING *
-    `;
     const shareCount = company_share_count === '' || company_share_count == null
       ? null
       : Number(company_share_count);
-    const result = await query(sql, [
+    const values = [
       company_name, company_address, company_nif, company_stat, company_rcs || null,
       company_email, company_phone, tax_rate,
       company_legal_form || null, company_capital || null,
       Number.isFinite(shareCount) ? shareCount : null
-    ]);
+    ];
+    const existing = await query(`SELECT id FROM settings WHERE id = ${SETTINGS_ROW}`);
+    const result = existing.rows[0]
+      ? await query(
+          `UPDATE settings SET
+             company_name = $1,
+             company_address = $2,
+             company_nif = $3,
+             company_stat = $4,
+             company_rcs = $5,
+             company_email = $6,
+             company_phone = $7,
+             tax_rate = $8,
+             company_legal_form = $9,
+             company_capital = $10,
+             company_share_count = $11,
+             updated_at = CURRENT_TIMESTAMP
+           WHERE id = $12
+           RETURNING *`,
+          [...values, existing.rows[0].id]
+        )
+      : await query(
+          `INSERT INTO settings
+             (company_name, company_address, company_nif, company_stat, company_rcs,
+              company_email, company_phone, tax_rate, company_legal_form, company_capital,
+              company_share_count)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           RETURNING *`,
+          values
+        );
     const row = result.rows[0];
     if (!row) return row;
     const { yopack_api_key, yopack_api_key_created_at, yopack_api_key_required, ...settings } = row;
@@ -548,7 +582,8 @@ export const FinanceModel = {
 
   getYopackApiKey: async () => {
     const result = await query(
-      'SELECT yopack_api_key, yopack_api_key_created_at, yopack_api_key_required FROM settings LIMIT 1'
+      `SELECT yopack_api_key, yopack_api_key_created_at, yopack_api_key_required
+       FROM settings WHERE id = ${SETTINGS_ROW}`
     );
     const row = result.rows[0];
     return {
@@ -561,7 +596,7 @@ export const FinanceModel = {
   generateYopackApiKey: async () => {
     await FinanceModel.ensureSettingsColumns();
     const apiKey = `ypk_${randomBytes(32).toString('base64url')}`;
-    const existing = await query('SELECT id FROM settings LIMIT 1');
+    const existing = await query(`SELECT id FROM settings WHERE id = ${SETTINGS_ROW}`);
     const result = existing.rows[0]
       ? await query(
           `UPDATE settings SET
@@ -590,7 +625,7 @@ export const FinanceModel = {
          yopack_api_key_created_at = NULL,
          yopack_api_key_required = TRUE,
          updated_at = CURRENT_TIMESTAMP
-       WHERE id = (SELECT id FROM settings LIMIT 1)`
+       WHERE id = ${SETTINGS_ROW}`
     );
   },
 
