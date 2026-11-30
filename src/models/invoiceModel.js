@@ -101,6 +101,9 @@ export const ensureInvoicesTable = async () => {
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS legacy_finance_id INTEGER`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quote_id INTEGER`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quote_number VARCHAR(50)`);
+  await query(`CREATE INDEX IF NOT EXISTS invoices_quote_idx ON invoices (quote_id)`);
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS invoices_legacy_finance_idx ON invoices (legacy_finance_id)`);
   await query(`CREATE INDEX IF NOT EXISTS invoices_status_idx ON invoices (status)`);
 
@@ -112,42 +115,72 @@ export const ensureInvoicesTable = async () => {
   ready = true;
 };
 
+const loadQuote = async (quoteId) => {
+  if (!quoteId) return null;
+  try {
+    const byId = await query('SELECT * FROM quotes WHERE id = $1', [quoteId]);
+    if (byId.rows[0]) return byId.rows[0];
+  } catch {
+    // La table quotes n'existe pas encore.
+  }
+  try {
+    const legacy = await query('SELECT * FROM finances WHERE id = $1 AND is_quote = TRUE', [quoteId]);
+    return legacy.rows[0] || null;
+  } catch {
+    return null;
+  }
+};
+
+// Les champs explicitement fournis priment ; sinon on reprend ceux du devis.
+const mergeQuoteDefaults = (data, quote) => {
+  if (!quote) return data;
+  const provided = Object.fromEntries(
+    Object.entries(data).filter(([, value]) => value !== undefined && value !== null && value !== '')
+  );
+  return { ...quote, ...provided };
+};
+
 const normalizePayload = async (data = {}) => {
-  const amount = asNumber(data.amount);
-  const taxRate = asNumber(data.tax_rate);
+  const quote = await loadQuote(data.quote_id);
+  const source = mergeQuoteDefaults(data, quote);
+
+  const amount = asNumber(source.amount);
+  const taxRate = asNumber(source.tax_rate);
   const taxAmount = amount * taxRate / 100;
   const totalAmount = amount + taxAmount;
 
   const linkedClient = await ClientModel.findOrCreateFromPayload({
-    client_id: data.client_id,
-    client_name: data.client_name,
-    client_type: data.client_type,
-    client_email: data.client_email,
-    client_phone: data.client_phone,
-    client_address: data.client_address,
-    client_nif: data.client_nif,
-    client_stat: data.client_stat
+    client_id: source.client_id,
+    client_name: source.client_name,
+    client_type: source.client_type,
+    client_email: source.client_email,
+    client_phone: source.client_phone,
+    client_address: source.client_address,
+    client_nif: source.client_nif,
+    client_stat: source.client_stat
   });
 
   return {
-    description: String(data.description || 'Facture').trim(),
+    description: String(source.description || 'Facture').trim(),
     amount,
     tax_rate: taxRate,
     tax_amount: taxAmount,
     total_amount: totalAmount,
-    currency: data.currency || 'MGA',
+    currency: source.currency || 'MGA',
     invoice_date: data.invoice_date || new Date(),
-    due_date: data.due_date || null,
+    due_date: source.due_date || null,
     client_id: linkedClient?.id || null,
-    client_name: data.client_name || linkedClient?.name || null,
-    client_type: data.client_type || linkedClient?.client_type || 'particulier',
-    client_address: data.client_address || linkedClient?.address || null,
-    client_nif: data.client_nif || linkedClient?.nif || null,
-    client_stat: data.client_stat || linkedClient?.stat || null,
-    client_email: data.client_email || linkedClient?.email || null,
-    client_phone: data.client_phone || linkedClient?.phone || null,
-    category: data.category || null,
-    notes: data.notes || null
+    client_name: source.client_name || linkedClient?.name || null,
+    client_type: source.client_type || linkedClient?.client_type || 'particulier',
+    client_address: source.client_address || linkedClient?.address || null,
+    client_nif: source.client_nif || linkedClient?.nif || null,
+    client_stat: source.client_stat || linkedClient?.stat || null,
+    client_email: source.client_email || linkedClient?.email || null,
+    client_phone: source.client_phone || linkedClient?.phone || null,
+    category: source.category || null,
+    notes: data.notes || null,
+    quote_id: data.quote_id || quote?.id || null,
+    quote_number: data.quote_number || quote?.quote_number || null
   };
 };
 
@@ -201,9 +234,9 @@ export const InvoiceModel = {
       `INSERT INTO invoices (
         invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
         invoice_date, due_date, client_id, client_name, client_type, client_address, client_nif,
-        client_stat, client_email, client_phone, category, notes
+        client_stat, client_email, client_phone, category, notes, quote_id, quote_number
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
       ) RETURNING *`,
       [
         invoiceNumber,
@@ -225,7 +258,9 @@ export const InvoiceModel = {
         payload.client_email,
         payload.client_phone,
         payload.category,
-        payload.notes
+        payload.notes,
+        payload.quote_id,
+        payload.quote_number
       ]
     );
     return result.rows[0];
@@ -271,6 +306,8 @@ export const InvoiceModel = {
         client_phone = $19,
         category = $20,
         notes = $21,
+        quote_id = $22,
+        quote_number = $23,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = $1
       RETURNING *`,
@@ -295,7 +332,9 @@ export const InvoiceModel = {
         payload.client_email,
         payload.client_phone,
         payload.category,
-        payload.notes
+        payload.notes,
+        payload.quote_id,
+        payload.quote_number
       ]
     );
     return result.rows[0];

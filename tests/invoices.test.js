@@ -48,4 +48,26 @@ test('factures : création autonome, paiement lié et statuts', async () => {
 
   const cancelled = await InvoiceModel.setStatus(invoice.id, 'cancelled');
   assert.equal(cancelled.status, 'cancelled');
+
+  const quote = await FinanceModel.createQuote({
+    description: 'Devis lié',
+    amount: 500,
+    tax_rate: 20,
+    client_name: 'Client Devis',
+    client_email: 'devis@example.com',
+    quote_number: 'DEV-TEST-LINK',
+    quote_status: 'accepted'
+  });
+
+  const invoiceFromQuote = await InvoiceModel.create({
+    invoice_number: await FinanceModel.generateInvoiceNumber(),
+    quote_id: quote.id
+  });
+
+  assert.equal(invoiceFromQuote.description, 'Devis lié');
+  assert.equal(Number(invoiceFromQuote.amount), 500);
+  assert.equal(Number(invoiceFromQuote.total_amount), 600);
+  assert.equal(invoiceFromQuote.client_name, 'Client Devis');
+  assert.equal(invoiceFromQuote.quote_number, 'DEV-TEST-LINK');
+  assert.equal(Number(invoiceFromQuote.quote_id), Number(quote.id));
 });
