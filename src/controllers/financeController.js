@@ -251,7 +251,10 @@ export const acceptQuote = async (req, res) => {
     if (quote.quote_status === 'draft') {
       return res.status(400).json({ error: 'Finalisez le devis avant d\'enregistrer le paiement' });
     }
-    if (quote.quote_status === 'accepted' || quote.mission_id) {
+    if (quote.quote_status === 'refused') {
+      return res.status(400).json({ error: 'Ce devis a été refusé par le client.' });
+    }
+    if (quote.mission_id) {
       return res.status(409).json({ error: 'Ce devis a déjà été validé' });
     }
 

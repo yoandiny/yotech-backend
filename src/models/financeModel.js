@@ -1008,6 +1008,25 @@ export const FinanceModel = {
     return result.rows[0];
   },
 
+  // Acceptation par le client via le lien public : elle ne crée ni paiement ni mission.
+  markQuoteAcceptedByClient: async (id) => {
+    await ensureQuotesTableExists();
+    const result = await query(
+      `UPDATE quotes SET quote_status = 'accepted' WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    return asQuote(result.rows[0]);
+  },
+
+  markQuoteRefused: async (id) => {
+    await ensureQuotesTableExists();
+    const result = await query(
+      `UPDATE quotes SET quote_status = 'refused' WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    return asQuote(result.rows[0]);
+  },
+
   duplicateQuote: async (id) => {
     await ensureQuotesTableExists();
     const quote = await FinanceModel.getQuoteById(id);

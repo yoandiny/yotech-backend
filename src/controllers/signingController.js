@@ -58,8 +58,8 @@ const loadSource = async (sourceType, sourceId) => {
   if (sourceType === 'contract') {
     const contract = await ContractModel.getById(sourceId);
     if (!contract) return null;
-    if (contract.status !== 'final') {
-      const error = new Error('Seuls les contrats finalisés peuvent être envoyés en signature.');
+    if (contract.status !== 'accepted') {
+      const error = new Error('Seuls les contrats acceptés par le client peuvent être envoyés en signature.');
       error.status = 400;
       throw error;
     }
@@ -79,7 +79,7 @@ const loadSource = async (sourceType, sourceId) => {
 const pendingDocuments = async () => {
   const [quotesResult, contracts, signings] = await Promise.all([
     FinanceModel.getHistory(),
-    ContractModel.getAll({ status: 'final' }),
+    ContractModel.getAll({ status: 'accepted' }),
     SigningModel.list()
   ]);
   const signedKeys = new Set(

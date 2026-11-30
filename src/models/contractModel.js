@@ -202,7 +202,7 @@ export const ContractModel = {
     await ensureContractsTable();
     const existing = await ContractModel.getById(id);
     if (!existing) return null;
-    if (existing.status === 'final') {
+    if (existing.status !== 'draft') {
       const error = new Error('Un contrat finalisé ne peut plus être modifié');
       error.status = 403;
       throw error;
@@ -273,6 +273,28 @@ export const ContractModel = {
       ]
     );
     return result.rows[0];
+  },
+
+  markAccepted: async (id) => {
+    await ensureContractsTable();
+    const result = await query(
+      `UPDATE contracts SET status = 'accepted', updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status IN ('final', 'refused')
+       RETURNING *`,
+      [id]
+    );
+    return result.rows[0] || null;
+  },
+
+  markRefused: async (id) => {
+    await ensureContractsTable();
+    const result = await query(
+      `UPDATE contracts SET status = 'refused', updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status IN ('final', 'refused')
+       RETURNING *`,
+      [id]
+    );
+    return result.rows[0] || null;
   },
 
   deleteDraft: async (id) => {
