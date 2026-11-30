@@ -1,0 +1,491 @@
+import { query } from '../config/db.js';
+import { ClientModel, ensureClientsTable } from './clientModel.js';
+
+let ready = false;
+
+const asNumber = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const migrateLegacyInvoices = async () => {
+  try {
+    // Reprend une seule fois les factures historiques stockées dans `finances`.
+    await query(`
+      INSERT INTO invoices (
+        invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency,
+        status, invoice_date, due_date, client_id, client_name, client_type, client_address,
+        client_nif, client_stat, client_email, client_phone, category, paid_amount, legacy_finance_id
+      )
+      SELECT
+        f.invoice_number,
+        COALESCE(NULLIF(TRIM(f.description), ''), 'Facture'),
+        COALESCE(f.amount, 0),
+        COALESCE(f.tax_rate, 0),
+        COALESCE(f.tax_amount, 0),
+        COALESCE(f.total_amount, f.amount, 0),
+        COALESCE(f.currency, 'MGA'),
+        'paid',
+        COALESCE(f.date_transaction, CURRENT_DATE),
+        f.due_date,
+        NULLIF(to_jsonb(f)->>'client_id', '')::int,
+        f.client_name,
+        'particulier',
+        f.client_address,
+        f.client_nif,
+        f.client_stat,
+        f.client_email,
+        f.client_phone,
+        to_jsonb(f)->>'category',
+        COALESCE(f.total_amount, f.amount, 0),
+        f.id
+      FROM finances f
+      WHERE f.is_invoice = TRUE
+        AND TRIM(COALESCE(f.invoice_number, '')) <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM invoices i
+          WHERE i.legacy_finance_id = f.id OR i.invoice_number = f.invoice_number
+        )
+      ON CONFLICT (invoice_number) DO NOTHING
+    `);
+  } catch (error) {
+    console.warn('Migration des factures existantes ignorée :', error.message);
+  }
+
+  try {
+    await query(`
+      UPDATE finances f
+      SET invoice_id = i.id
+      FROM invoices i
+      WHERE i.legacy_finance_id = f.id AND f.invoice_id IS NULL
+    `);
+  } catch (error) {
+    console.warn('Liaison des factures historiques ignorée :', error.message);
+  }
+};
+
+export const ensureInvoicesTable = async () => {
+  if (ready) return;
+
+  await ensureClientsTable();
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS invoices (
+      id SERIAL PRIMARY KEY,
+      invoice_number VARCHAR(50) UNIQUE NOT NULL,
+      description TEXT NOT NULL,
+      amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+      tax_rate DECIMAL(5, 2) NOT NULL DEFAULT 0,
+      tax_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+      total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+      currency VARCHAR(3) DEFAULT 'MGA',
+      status VARCHAR(20) NOT NULL DEFAULT 'draft',
+      invoice_date DATE DEFAULT CURRENT_DATE,
+      due_date DATE,
+      client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+      client_name VARCHAR(255),
+      client_type VARCHAR(20) DEFAULT 'particulier',
+      client_address TEXT,
+      client_nif VARCHAR(20),
+      client_stat VARCHAR(20),
+      client_email VARCHAR(100),
+      client_phone VARCHAR(20),
+      category VARCHAR(100),
+      notes TEXT,
+      paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+      legacy_finance_id INTEGER,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS legacy_finance_id INTEGER`);
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS invoices_legacy_finance_idx ON invoices (legacy_finance_id)`);
+  await query(`CREATE INDEX IF NOT EXISTS invoices_status_idx ON invoices (status)`);
+
+  // Colonne de liaison sur les transactions.
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`).catch(() => {});
+  await query(`CREATE INDEX IF NOT EXISTS finances_invoice_idx ON finances (invoice_id)`).catch(() => {});
+
+  await migrateLegacyInvoices();
+  ready = true;
+};
+
+const normalizePayload = async (data = {}) => {
+  const amount = asNumber(data.amount);
+  const taxRate = asNumber(data.tax_rate);
+  const taxAmount = amount * taxRate / 100;
+  const totalAmount = amount + taxAmount;
+
+  const linkedClient = await ClientModel.findOrCreateFromPayload({
+    client_id: data.client_id,
+    client_name: data.client_name,
+    client_type: data.client_type,
+    client_email: data.client_email,
+    client_phone: data.client_phone,
+    client_address: data.client_address,
+    client_nif: data.client_nif,
+    client_stat: data.client_stat
+  });
+
+  return {
+    description: String(data.description || 'Facture').trim(),
+    amount,
+    tax_rate: taxRate,
+    tax_amount: taxAmount,
+    total_amount: totalAmount,
+    currency: data.currency || 'MGA',
+    invoice_date: data.invoice_date || new Date(),
+    due_date: data.due_date || null,
+    client_id: linkedClient?.id || null,
+    client_name: data.client_name || linkedClient?.name || null,
+    client_type: data.client_type || linkedClient?.client_type || 'particulier',
+    client_address: data.client_address || linkedClient?.address || null,
+    client_nif: data.client_nif || linkedClient?.nif || null,
+    client_stat: data.client_stat || linkedClient?.stat || null,
+    client_email: data.client_email || linkedClient?.email || null,
+    client_phone: data.client_phone || linkedClient?.phone || null,
+    category: data.category || null,
+    notes: data.notes || null
+  };
+};
+
+export const InvoiceModel = {
+  ensure: ensureInvoicesTable,
+
+  getAll: async ({ status, search } = {}) => {
+    await ensureInvoicesTable();
+    const params = [];
+    const clauses = [];
+
+    if (status === 'open') {
+      clauses.push(`status NOT IN ('paid', 'cancelled')`);
+    } else if (status) {
+      params.push(status);
+      clauses.push(`status = $${params.length}`);
+    }
+
+    if (search) {
+      params.push(`%${String(search).trim()}%`);
+      const i = params.length;
+      clauses.push(`(invoice_number ILIKE $${i} OR description ILIKE $${i} OR client_name ILIKE $${i})`);
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const result = await query(
+      `SELECT * FROM invoices ${where} ORDER BY invoice_date DESC, created_at DESC`,
+      params
+    );
+    return result.rows;
+  },
+
+  getById: async (id) => {
+    await ensureInvoicesTable();
+    const result = await query('SELECT * FROM invoices WHERE id = $1', [id]);
+    return result.rows[0] || null;
+  },
+
+  create: async (data = {}) => {
+    await ensureInvoicesTable();
+    const payload = await normalizePayload(data);
+    const invoiceNumber = String(data.invoice_number || '').trim();
+    if (!invoiceNumber) {
+      const error = new Error('Numéro de facture requis');
+      error.status = 400;
+      throw error;
+    }
+    const status = ['draft', 'sent'].includes(data.status) ? data.status : 'draft';
+
+    const result = await query(
+      `INSERT INTO invoices (
+        invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
+        invoice_date, due_date, client_id, client_name, client_type, client_address, client_nif,
+        client_stat, client_email, client_phone, category, notes
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+      ) RETURNING *`,
+      [
+        invoiceNumber,
+        payload.description,
+        payload.amount,
+        payload.tax_rate,
+        payload.tax_amount,
+        payload.total_amount,
+        payload.currency,
+        status,
+        payload.invoice_date,
+        payload.due_date,
+        payload.client_id,
+        payload.client_name,
+        payload.client_type,
+        payload.client_address,
+        payload.client_nif,
+        payload.client_stat,
+        payload.client_email,
+        payload.client_phone,
+        payload.category,
+        payload.notes
+      ]
+    );
+    return result.rows[0];
+  },
+
+  update: async (id, data = {}) => {
+    await ensureInvoicesTable();
+    const existing = await InvoiceModel.getById(id);
+    if (!existing) return null;
+    if (!['draft', 'sent'].includes(existing.status)) {
+      const error = new Error('Une facture payée, partiellement payée ou annulée ne peut plus être modifiée.');
+      error.status = 403;
+      throw error;
+    }
+
+    const payload = await normalizePayload({
+      ...existing,
+      ...data,
+      client_id: data.client_id ?? existing.client_id
+    });
+    const invoiceNumber = String(data.invoice_number || existing.invoice_number).trim();
+    const status = ['draft', 'sent'].includes(data.status) ? data.status : existing.status;
+
+    const result = await query(
+      `UPDATE invoices SET
+        invoice_number = $2,
+        description = $3,
+        amount = $4,
+        tax_rate = $5,
+        tax_amount = $6,
+        total_amount = $7,
+        currency = $8,
+        status = $9,
+        invoice_date = $10,
+        due_date = $11,
+        client_id = $12,
+        client_name = $13,
+        client_type = $14,
+        client_address = $15,
+        client_nif = $16,
+        client_stat = $17,
+        client_email = $18,
+        client_phone = $19,
+        category = $20,
+        notes = $21,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING *`,
+      [
+        id,
+        invoiceNumber,
+        payload.description,
+        payload.amount,
+        payload.tax_rate,
+        payload.tax_amount,
+        payload.total_amount,
+        payload.currency,
+        status,
+        payload.invoice_date,
+        payload.due_date,
+        payload.client_id,
+        payload.client_name,
+        payload.client_type,
+        payload.client_address,
+        payload.client_nif,
+        payload.client_stat,
+        payload.client_email,
+        payload.client_phone,
+        payload.category,
+        payload.notes
+      ]
+    );
+    return result.rows[0];
+  },
+
+  setStatus: async (id, status) => {
+    await ensureInvoicesTable();
+    const existing = await InvoiceModel.getById(id);
+    if (!existing) return null;
+    if (!['draft', 'sent', 'cancelled'].includes(status)) {
+      const error = new Error('Statut de facture invalide.');
+      error.status = 400;
+      throw error;
+    }
+    if (['paid', 'partial'].includes(existing.status)) {
+      const error = new Error('Une facture payée ou partiellement payée ne peut pas changer de statut manuellement.');
+      error.status = 403;
+      throw error;
+    }
+    const result = await query(
+      `UPDATE invoices SET status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+      [id, status]
+    );
+    return result.rows[0];
+  },
+
+  deleteDraft: async (id) => {
+    await ensureInvoicesTable();
+    const result = await query(
+      `DELETE FROM invoices WHERE id = $1 AND status = 'draft' RETURNING *`,
+      [id]
+    );
+    const deleted = result.rows[0] || null;
+    if (deleted) {
+      await query(`UPDATE finances SET invoice_id = NULL WHERE invoice_id = $1`, [id]);
+    }
+    return deleted;
+  },
+
+  refreshPaymentStatus: async (invoiceId) => {
+    if (!invoiceId) return null;
+    await ensureInvoicesTable();
+    const invoice = await InvoiceModel.getById(invoiceId);
+    if (!invoice) return null;
+    if (invoice.status === 'cancelled') return invoice;
+
+    const paidResult = await query(
+      `SELECT COALESCE(SUM(COALESCE(total_amount, amount)), 0) AS paid
+       FROM finances
+       WHERE invoice_id = $1 AND type_transaction = 'revenu' AND is_quote = FALSE`,
+      [invoiceId]
+    );
+    const paid = asNumber(paidResult.rows[0]?.paid);
+    const total = asNumber(invoice.total_amount);
+
+    let status = invoice.status;
+    if (paid <= 0) {
+      if (['paid', 'partial'].includes(status)) status = 'sent';
+    } else if (total > 0 && paid + 0.005 >= total) {
+      status = 'paid';
+    } else {
+      status = 'partial';
+    }
+
+    const result = await query(
+      `UPDATE invoices SET paid_amount = $2, status = $3, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 RETURNING *`,
+      [invoiceId, paid, status]
+    );
+    return result.rows[0];
+  },
+
+  // Aligne une facture historique (créée depuis une transaction) sur le nouveau modèle.
+  syncFromFinance: async (finance) => {
+    await ensureInvoicesTable();
+    if (!finance?.id || !finance.invoice_number) return null;
+
+    const amount = asNumber(finance.amount);
+    const taxRate = asNumber(finance.tax_rate);
+    const taxAmount = asNumber(finance.tax_amount) || (amount * taxRate / 100);
+    const totalAmount = asNumber(finance.total_amount) || (amount + taxAmount);
+    const paidAmount = totalAmount;
+    const description = String(finance.description || 'Facture').trim();
+    const invoiceDate = finance.date_transaction || new Date();
+
+    const existing = await query(
+      'SELECT * FROM invoices WHERE legacy_finance_id = $1',
+      [finance.id]
+    );
+
+    let invoice = existing.rows[0] || null;
+
+    if (invoice) {
+      const result = await query(
+        `UPDATE invoices SET
+          invoice_number = $2,
+          description = $3,
+          amount = $4,
+          tax_rate = $5,
+          tax_amount = $6,
+          total_amount = $7,
+          currency = $8,
+          status = CASE WHEN status = 'cancelled' THEN status ELSE 'paid' END,
+          invoice_date = $9,
+          due_date = $10,
+          client_id = $11,
+          client_name = $12,
+          client_address = $13,
+          client_nif = $14,
+          client_stat = $15,
+          client_email = $16,
+          client_phone = $17,
+          category = $18,
+          paid_amount = $19,
+          updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1
+        RETURNING *`,
+        [
+          invoice.id,
+          finance.invoice_number,
+          description,
+          amount,
+          taxRate,
+          taxAmount,
+          totalAmount,
+          finance.currency || 'MGA',
+          invoiceDate,
+          finance.due_date || null,
+          finance.client_id || null,
+          finance.client_name || null,
+          finance.client_address || null,
+          finance.client_nif || null,
+          finance.client_stat || null,
+          finance.client_email || null,
+          finance.client_phone || null,
+          finance.category || null,
+          paidAmount
+        ]
+      );
+      invoice = result.rows[0];
+    } else {
+      const result = await query(
+        `INSERT INTO invoices (
+          invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
+          invoice_date, due_date, client_id, client_name, client_address, client_nif, client_stat,
+          client_email, client_phone, category, paid_amount, legacy_finance_id
+        ) VALUES (
+          $1,$2,$3,$4,$5,$6,$7,'paid',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
+        )
+        ON CONFLICT (invoice_number) DO NOTHING
+        RETURNING *`,
+        [
+          finance.invoice_number,
+          description,
+          amount,
+          taxRate,
+          taxAmount,
+          totalAmount,
+          finance.currency || 'MGA',
+          invoiceDate,
+          finance.due_date || null,
+          finance.client_id || null,
+          finance.client_name || null,
+          finance.client_address || null,
+          finance.client_nif || null,
+          finance.client_stat || null,
+          finance.client_email || null,
+          finance.client_phone || null,
+          finance.category || null,
+          paidAmount,
+          finance.id
+        ]
+      );
+      invoice = result.rows[0] || null;
+      if (!invoice) {
+        const fallback = await query('SELECT * FROM invoices WHERE invoice_number = $1', [finance.invoice_number]);
+        invoice = fallback.rows[0] || null;
+        if (invoice && !invoice.legacy_finance_id) {
+          const adopted = await query(
+            'UPDATE invoices SET legacy_finance_id = $2 WHERE id = $1 RETURNING *',
+            [invoice.id, finance.id]
+          );
+          invoice = adopted.rows[0];
+        }
+      }
+    }
+
+    if (invoice) {
+      await query('UPDATE finances SET invoice_id = $2 WHERE id = $1', [finance.id, invoice.id]);
+    }
+    return invoice;
+  }
+};

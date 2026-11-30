@@ -13,6 +13,7 @@ import accountingRoutes from './accountingRoutes.js';
 import integrationRoutes from './integrationRoutes.js';
 import signingRoutes from './signingRoutes.js';
 import acceptanceRoutes from './acceptanceRoutes.js';
+import invoiceRoutes from './invoiceRoutes.js';
 import { attachActor, restrictAssociateWrites } from '../middleware/actor.js';
 
 const router = express.Router();
@@ -34,5 +35,6 @@ router.use('/accounting', accountingRoutes);
 router.use('/integrations', integrationRoutes);
 router.use('/signings', signingRoutes);
 router.use('/acceptances', acceptanceRoutes);
+router.use('/invoices', invoiceRoutes);
 
 export default router;

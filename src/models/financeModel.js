@@ -206,6 +206,7 @@ export const FinanceModel = {
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`);
 
     const {
       description,
@@ -215,6 +216,7 @@ export const FinanceModel = {
       category,
       payment_method,
       justificatif,
+      invoice_id,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -254,13 +256,13 @@ export const FinanceModel = {
       INSERT INTO finances (
         description, amount, type_transaction, date_transaction,
         category,
-        is_invoice, invoice_number, client_name, client_address, 
-        client_nif, client_stat, client_email, client_phone, 
+        is_invoice, invoice_number, client_name, client_address,
+        client_nif, client_stat, client_email, client_phone,
         due_date, tax_rate, tax_amount, total_amount,
         is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
-        client_id, payment_method, justificatif
+        client_id, payment_method, justificatif, invoice_id
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27)
       RETURNING *
     `;
     const result = await query(sql, [
@@ -272,7 +274,8 @@ export const FinanceModel = {
       is_quote, quote_number, quote_status, prestations_details, general_conditions, currency,
       linkedClient?.id || null,
       payment_method ? String(payment_method).slice(0, 20) : null,
-      justificatifData ? JSON.stringify(justificatifData) : null
+      justificatifData ? JSON.stringify(justificatifData) : null,
+      invoice_id ? Number(invoice_id) : null
     ]);
     return result.rows[0];
   },
@@ -286,6 +289,7 @@ export const FinanceModel = {
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`);
 
     const {
       description,
@@ -295,6 +299,7 @@ export const FinanceModel = {
       category,
       payment_method,
       justificatif,
+      invoice_id,
       is_invoice = false,
       invoice_number,
       client_name,
@@ -358,8 +363,9 @@ export const FinanceModel = {
         currency = $23,
         client_id = $24,
         payment_method = $25,
-        justificatif = $26::jsonb
-      WHERE id = $27
+        justificatif = $26::jsonb,
+        invoice_id = $27
+      WHERE id = $28
       RETURNING *
     `;
     const result = await query(sql, [
@@ -372,6 +378,7 @@ export const FinanceModel = {
       linkedClient?.id || null,
       payment_method ? String(payment_method).slice(0, 20) : null,
       justificatifData ? JSON.stringify(justificatifData) : null,
+      invoice_id ? Number(invoice_id) : null,
       id
     ]);
     return result.rows[0];
@@ -634,10 +641,23 @@ export const FinanceModel = {
     const yearMonth = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
     const prefix = `FAC-YT-${yearMonth}-`;
 
+    // La numérotation tient compte des factures historiques (finances) et du
+    // nouvel espace factures (table invoices) pour éviter les doublons.
+    let unionInvoices = '';
+    try {
+      const table = await query(`SELECT to_regclass('public.invoices') AS reg`);
+      if (table.rows[0]?.reg) {
+        unionInvoices = 'UNION SELECT invoice_number FROM invoices WHERE invoice_number LIKE $1';
+      }
+    } catch {
+      unionInvoices = '';
+    }
+
     const result = await query(`
       SELECT invoice_number FROM finances
       WHERE is_invoice = true
         AND invoice_number LIKE $1
+      ${unionInvoices}
     `, [`${prefix}%`]);
 
     let maxSeq = 0;

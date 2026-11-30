@@ -1,4 +1,5 @@
 import { FinanceModel } from '../models/financeModel.js';
+import { InvoiceModel } from '../models/invoiceModel.js';
 import { storageService, StorageError } from '../services/storageService.js';
 import { MissionModel } from '../models/missionModel.js';
 import { handleFinanceDelete, postFinanceTransaction, postMissionBalance, postQuoteReceipt, syncFinanceAccounting } from '../services/transactionPosting.js';
@@ -19,6 +20,28 @@ const validateJustificatif = (body) => {
     error.status = 400;
     throw error;
   }
+};
+
+const refreshInvoices = async (...invoiceIds) => {
+  for (const invoiceId of new Set(invoiceIds.filter(Boolean))) {
+    try {
+      await InvoiceModel.refreshPaymentStatus(invoiceId);
+    } catch (error) {
+      console.warn(`Impossible de recalculer la facture ${invoiceId}:`, error.message);
+    }
+  }
+};
+
+// Une transaction marquée "facture" reste synchronisée avec l'espace Factures.
+const syncInvoiceFromFinance = async (transaction) => {
+  if (!transaction?.is_invoice) return transaction;
+  try {
+    const invoice = await InvoiceModel.syncFromFinance(transaction);
+    if (invoice?.id) return { ...transaction, invoice_id: invoice.id };
+  } catch (error) {
+    console.warn('Impossible de synchroniser la facture historique:', error.message);
+  }
+  return transaction;
 };
 
 export const getStats = async (req, res) => {
@@ -103,11 +126,13 @@ export const createTransaction = async (req, res) => {
     if (isQuotePayload(transaction, req.body)) {
       return res.status(201).json(transaction);
     }
+    const withInvoice = await syncInvoiceFromFinance(transaction);
     const synced = await syncFinanceAccounting(
-      { ...transaction, cash_account_id: req.body.cash_account_id || transaction.cash_account_id },
+      { ...withInvoice, cash_account_id: req.body.cash_account_id || withInvoice.cash_account_id },
       { autoPost: req.body.auto_post !== false && req.body.auto_post !== 'false', actorId: req.actor?.id }
     );
-    res.status(201).json(synced);
+    await refreshInvoices(req.body.invoice_id, withInvoice.invoice_id);
+    res.status(201).json({ ...synced, invoice_id: withInvoice.invoice_id ?? synced.invoice_id ?? null });
   } catch (error) {
     console.error('Error creating transaction:', error);
     if (error.status) return res.status(error.status).json({ error: error.message });
@@ -143,6 +168,8 @@ export const updateTransaction = async (req, res) => {
       }
     }
 
+    const previousInvoiceId = existing?.invoice_id || null;
+
     validateJustificatif(req.body);
     const transaction = await FinanceModel.updateTransaction(id, req.body);
     if (!transaction) {
@@ -154,11 +181,13 @@ export const updateTransaction = async (req, res) => {
       });
     }
     if (isQuotePayload(transaction, req.body)) return res.json(transaction);
+    const withInvoice = await syncInvoiceFromFinance(transaction);
     const synced = await syncFinanceAccounting(
-      { ...transaction, cash_account_id: req.body.cash_account_id || transaction.cash_account_id },
+      { ...withInvoice, cash_account_id: req.body.cash_account_id || withInvoice.cash_account_id },
       { autoPost: req.body.auto_post !== false && req.body.auto_post !== 'false', actorId: req.actor?.id }
     );
-    res.json(synced);
+    await refreshInvoices(previousInvoiceId, withInvoice.invoice_id);
+    res.json({ ...synced, invoice_id: withInvoice.invoice_id ?? synced.invoice_id ?? null });
   } catch (error) {
     console.error('Error updating transaction:', error);
     if (error.status) {
@@ -182,6 +211,7 @@ export const deleteTransaction = async (req, res) => {
         console.warn('Impossible de supprimer le justificatif S3:', error.message);
       });
     }
+    await refreshInvoices(existing.invoice_id);
     res.json({ message: 'Transaction deleted successfully', deleted });
   } catch (error) {
     console.error('Error deleting transaction:', error);
@@ -612,7 +642,9 @@ export const invoiceTransaction = async (req, res) => {
     }
 
     const invoice = await FinanceModel.invoiceTransaction(id, invoiceData);
-    res.json(invoice);
+    const syncedInvoice = await InvoiceModel.syncFromFinance(invoice);
+    if (syncedInvoice?.id) await refreshInvoices(syncedInvoice.id);
+    res.json({ ...invoice, invoice_id: syncedInvoice?.id || invoice.invoice_id || null });
   } catch (error) {
     console.error('Error creating invoice from transaction:', error);
     res.status(500).json({ error: 'Internal Server Error' });
