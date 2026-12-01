@@ -20,6 +20,13 @@ export const EXPENSE_REPORT_STATUSES = [
   'rejected'
 ];
 
+export const EXPENSE_REPORT_COVERAGES = [
+  'reimbursement',
+  'company',
+  'advance',
+  'none'
+];
+
 const asNumber = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -60,6 +67,7 @@ const normalizeReport = (data = {}) => {
   const reportType = EXPENSE_REPORT_TYPES.includes(data.report_type) ? data.report_type : 'mission';
   const status = EXPENSE_REPORT_STATUSES.includes(data.status) ? data.status : 'draft';
   const currency = ['MGA', 'USD', 'EUR'].includes(data.currency) ? data.currency : 'MGA';
+  const coverage = EXPENSE_REPORT_COVERAGES.includes(data.coverage) ? data.coverage : 'reimbursement';
 
   return {
     employee_name: asText(data.employee_name),
@@ -72,6 +80,7 @@ const normalizeReport = (data = {}) => {
     period_end: data.period_end || null,
     report_date: data.report_date || new Date(),
     currency,
+    coverage,
     advance_amount: asNumber(data.advance_amount),
     status,
     manager_name: asText(data.manager_name),
@@ -144,6 +153,7 @@ export const ensureExpenseReportsTable = async () => {
       period_end DATE,
       report_date DATE DEFAULT CURRENT_DATE,
       currency VARCHAR(3) DEFAULT 'MGA',
+      coverage VARCHAR(30) NOT NULL DEFAULT 'reimbursement',
       advance_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
       total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
       status VARCHAR(20) NOT NULL DEFAULT 'draft',
@@ -168,6 +178,7 @@ export const ensureExpenseReportsTable = async () => {
     )
   `);
 
+  await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS coverage VARCHAR(30) NOT NULL DEFAULT 'reimbursement'`);
   await query(`CREATE INDEX IF NOT EXISTS expense_reports_status_idx ON expense_reports (status)`);
   await query(`CREATE INDEX IF NOT EXISTS expense_reports_type_idx ON expense_reports (report_type)`);
   await query(`CREATE INDEX IF NOT EXISTS expense_report_items_report_idx ON expense_report_items (report_id)`);
@@ -252,9 +263,9 @@ export const ExpenseReportModel = {
       const inserted = await client.query(
         `INSERT INTO expense_reports (
           reference, employee_name, job_title, department, report_type, mission_object,
-          destination, period_start, period_end, report_date, currency, advance_amount,
+          destination, period_start, period_end, report_date, currency, coverage, advance_amount,
           total_amount, status, manager_name, notes
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
         RETURNING id`,
         [
           reference,
@@ -268,6 +279,7 @@ export const ExpenseReportModel = {
           report.period_end,
           report.report_date,
           report.currency,
+          report.coverage,
           report.advance_amount,
           report.total_amount,
           report.status,
@@ -319,11 +331,12 @@ export const ExpenseReportModel = {
           period_end = $9,
           report_date = $10,
           currency = $11,
-          advance_amount = $12,
-          total_amount = $13,
-          status = $14,
-          manager_name = $15,
-          notes = $16,
+          coverage = $12,
+          advance_amount = $13,
+          total_amount = $14,
+          status = $15,
+          manager_name = $16,
+          notes = $17,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = $1`,
         [
@@ -338,6 +351,7 @@ export const ExpenseReportModel = {
           report.period_end,
           report.report_date,
           report.currency,
+          report.coverage,
           report.advance_amount,
           report.total_amount,
           report.status,

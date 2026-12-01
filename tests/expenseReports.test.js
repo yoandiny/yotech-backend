@@ -17,6 +17,7 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
     period_end: '2026-11-03',
     report_date: '2026-11-04',
     currency: 'MGA',
+    coverage: 'company',
     advance_amount: 50000,
     manager_name: 'Directeur général',
     notes: 'Mission client',
@@ -39,6 +40,7 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
 
   assert.match(created.reference, /^NF-\d{4}-0001$/);
   assert.equal(created.status, 'draft');
+  assert.equal(created.coverage, 'company');
   assert.equal(Number(created.total_amount), 200000);
   assert.equal(created.items.length, 2);
   assert.equal(created.items[0].receipt, null);
@@ -56,6 +58,7 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   const updated = await ExpenseReportModel.update(created.id, {
     employee_name: 'Rakoto Jean',
     report_type: 'mission',
+    coverage: 'reimbursement',
     advance_amount: 100000,
     items: [
       {
@@ -73,6 +76,7 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
     ]
   });
   assert.equal(Number(updated.total_amount), 180000);
+  assert.equal(updated.coverage, 'reimbursement');
   assert.equal(updated.items.length, 2);
   assert.equal(updated.items[0].receipt, null);
 
@@ -106,6 +110,7 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
     items: [{ category: 'carburant', description: 'Carburant', amount: 25000 }]
   });
   assert.match(second.reference, /^NF-\d{4}-0002$/);
+  assert.equal(second.coverage, 'reimbursement');
 
   const deleted = await ExpenseReportModel.delete(second.id);
   assert.equal(deleted.id, second.id);
