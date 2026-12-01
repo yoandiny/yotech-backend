@@ -2,7 +2,6 @@ import { ExpenseReportModel } from '../models/expenseReportModel.js';
 import { SigningModel } from '../models/signingModel.js';
 import { storageService } from '../services/storageService.js';
 import { createPdfSubmission, docusealConfig, isDocusealConfigured } from '../services/docuseal.js';
-import { isSmsConfigured, normalizePhone, sendSms } from '../services/smsService.js';
 
 const sendError = (res, error, fallback = 'Erreur interne du serveur') => {
   if (error?.status) return res.status(error.status).json({ error: error.message });
@@ -25,6 +24,14 @@ export const ExpenseReportController = {
       res.json(await ExpenseReportModel.getStats());
     } catch (error) {
       sendError(res, error, 'Impossible de calculer les statistiques des notes de frais');
+    }
+  },
+
+  listManagers: async (_req, res) => {
+    try {
+      res.json(await ExpenseReportModel.listManagers());
+    } catch (error) {
+      sendError(res, error, 'Impossible de lister les responsables');
     }
   },
 
@@ -125,14 +132,14 @@ export const ExpenseReportController = {
         pdfBase64: body.pdf_base64,
         client: { email: employeeEmail, name: updated.employee_name },
         clientRole: 'Collaborateur',
-        clientPhone: normalizePhone(updated.employee_phone) || undefined,
+        clientPhone: updated.employee_phone,
         yotechEmail: managerEmail,
         yotechName: updated.manager_name || 'Gérant',
         yotechRole: 'Gérant',
-        yotechPhone: normalizePhone(updated.manager_phone) || undefined,
+        yotechPhone: updated.manager_phone,
         positions: body.positions,
         page: body.page_count,
-        sendSms: false,
+        sendSms: Boolean(updated.employee_phone || updated.manager_phone),
         sendEmail: false
       });
 
@@ -157,34 +164,19 @@ export const ExpenseReportController = {
       const collaboratorUrl = `${publicAppUrl}/sign/${signing.client_token}`;
       const managerUrl = signing.yotech_token ? `${publicAppUrl}/sign/${signing.yotech_token}` : null;
 
-      const sms = { configured: isSmsConfigured(), sent: [], skipped: [], failed: [] };
-      const recipients = [
-        { role: 'collaborateur', phone: updated.employee_phone, url: collaboratorUrl },
-        { role: 'gérant', phone: updated.manager_phone, url: managerUrl }
-      ];
-      for (const recipient of recipients) {
-        if (!recipient.phone) {
-          sms.skipped.push({ role: recipient.role, reason: 'Numéro de téléphone manquant' });
-          continue;
-        }
-        if (!recipient.url) {
-          sms.skipped.push({ role: recipient.role, reason: 'Lien de signature indisponible' });
-          continue;
-        }
-        if (!sms.configured) {
-          sms.skipped.push({ role: recipient.role, reason: 'Service SMS non configuré' });
-          continue;
-        }
-        try {
-          const sent = await sendSms({
-            to: recipient.phone,
-            message: `YoTech — Note de frais ${updated.reference}. Merci de signer : ${recipient.url}`
-          });
-          sms.sent.push({ role: recipient.role, phone: sent.to });
-        } catch (smsError) {
-          sms.failed.push({ role: recipient.role, error: smsError.message || 'Envoi SMS impossible' });
-        }
-      }
+      // L'envoi SMS est assuré directement par YoSign (même API et même jeton).
+      const sms = {
+        provider: 'docuseal',
+        requested: Boolean(created.client.phone || created.yotech.phone),
+        sent: [
+          created.client.phone ? { role: 'collaborateur', phone: created.client.phone } : null,
+          created.yotech.phone ? { role: 'gérant', phone: created.yotech.phone } : null
+        ].filter(Boolean),
+        missing: [
+          !created.client.phone ? 'collaborateur' : null,
+          !created.yotech.phone ? 'gérant' : null
+        ].filter(Boolean)
+      };
 
       res.status(201).json({
         signing: {

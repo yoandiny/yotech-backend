@@ -59,6 +59,17 @@ export const stripPdfBase64 = (value) => {
   return raw.replace(/\s/g, '');
 };
 
+// Les numéros malgaches sont souvent saisis au format 03X XX XXX XX.
+// DocuSeal attend un format international pour l'envoi des SMS.
+export const normalizePhone = (value) => {
+  const raw = String(value || '').replace(/[^\d+]/g, '');
+  if (!raw) return '';
+  if (raw.startsWith('+')) return raw;
+  if (raw.startsWith('00')) return `+${raw.slice(2)}`;
+  if (raw.startsWith('0') && raw.length >= 9) return `+261${raw.slice(1)}`;
+  return raw;
+};
+
 const requestJson = async (path, { method = 'GET', body } = {}) => {
   const config = docusealConfig();
   if (!config.token) {
@@ -138,13 +149,13 @@ export const createPdfSubmission = async ({
     role: clientRole,
     email: clientEmail,
     name: client?.name || undefined,
-    ...(clientPhone ? { phone: String(clientPhone).trim() } : {})
+    ...(normalizePhone(clientPhone) ? { phone: normalizePhone(clientPhone) } : {})
   };
   const yotechSubmitter = {
     role: yotechRole,
     email: companyEmail,
     name: yotechName || signer.name,
-    ...(yotechPhone ? { phone: String(yotechPhone).trim() } : {})
+    ...(normalizePhone(yotechPhone) ? { phone: normalizePhone(yotechPhone) } : {})
   };
 
   const submitters = await requestJson('/api/submissions/pdf', {
@@ -196,13 +207,15 @@ export const createPdfSubmission = async ({
       email: clientResult.email,
       slug: clientResult.slug,
       embed_src: clientResult.embed_src,
-      status: clientResult.status
+      status: clientResult.status,
+      phone: normalizePhone(clientPhone) || null
     },
     yotech: {
       email: yotechResult.email,
       slug: yotechResult.slug,
       embed_src: yotechResult.embed_src,
-      status: yotechResult.status
+      status: yotechResult.status,
+      phone: normalizePhone(yotechPhone) || null
     }
   };
 };

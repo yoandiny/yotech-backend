@@ -4,6 +4,7 @@ import { ExpenseReportController } from '../controllers/expenseReportController.
 const router = express.Router();
 
 router.get('/stats', ExpenseReportController.getStats);
+router.get('/managers', ExpenseReportController.listManagers);
 router.get('/', ExpenseReportController.getAll);
 router.post('/', ExpenseReportController.create);
 router.post('/:id/sign', ExpenseReportController.requestSignature);

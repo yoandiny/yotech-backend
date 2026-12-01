@@ -263,6 +263,22 @@ export const ExpenseReportModel = {
     return result.rows[0];
   },
 
+  listManagers: async () => {
+    await ensureExpenseReportsTable();
+    try {
+      const result = await query(
+        `SELECT id, full_name, email, phone, job_title
+         FROM employees
+         WHERE COALESCE(status, 'ACTIVE') = 'ACTIVE'
+         ORDER BY full_name ASC`
+      );
+      return result.rows;
+    } catch (error) {
+      console.warn('Impossible de lister les responsables :', error.message);
+      return [];
+    }
+  },
+
   create: async (data = {}) => {
     await ensureExpenseReportsTable();
     const report = normalizeReport(data);

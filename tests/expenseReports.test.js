@@ -4,6 +4,7 @@ import { setupTestDb } from './setup.js';
 
 test('notes de frais : création, totaux, statuts, filtres et suppression', async () => {
   await setupTestDb();
+  const pool = (await import('../src/config/db.js')).default;
   const { ExpenseReportModel } = await import('../src/models/expenseReportModel.js');
 
   const created = await ExpenseReportModel.create({
@@ -150,6 +151,18 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   assert.notEqual(signing.client_token, signing.yotech_token);
   assert.equal((await SigningModel.getByToken(signing.client_token)).token_role, 'client');
   assert.equal((await SigningModel.getByToken(signing.yotech_token)).token_role, 'yotech');
+
+  // Le responsable peut être choisi depuis la base des employés.
+  await pool.query(
+    `INSERT INTO employees (full_name, email, phone, base_salary, job_title, status)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    ['Gérant Test', 'gerant.test@example.mg', '0343333333', 1000, 'Gérant', 'ACTIVE']
+  );
+  const managers = await ExpenseReportModel.listManagers();
+  const manager = managers.find((item) => item.full_name === 'Gérant Test');
+  assert.ok(manager);
+  assert.equal(manager.email, 'gerant.test@example.mg');
+  assert.equal(manager.phone, '0343333333');
 
   await assert.rejects(
     () => ExpenseReportModel.create({ employee_name: '', items: [] }),
