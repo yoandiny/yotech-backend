@@ -27,7 +27,16 @@ const sanitizeJustificatif = (value) => {
 };
 
 const buildNextInvoiceNumber = (invoiceNumber) => {
-  const match = String(invoiceNumber || '').match(/^(.*?)(\d+)$/);
+  const raw = String(invoiceNumber || '');
+
+  // Série normale : FAC-YT-AAAAMM-001 (l'ancien suffixe « C01 » est normalisé).
+  const seriesMatch = raw.match(/^(FAC-YT-\d{6}-)C?(\d+)$/i);
+  if (seriesMatch) {
+    const next = Number(seriesMatch[2]) + 1;
+    return `${seriesMatch[1]}${String(next).padStart(3, '0')}`;
+  }
+
+  const match = raw.match(/^(.*?)(\d+)$/);
   if (!match) return null;
   return `${match[1]}${String(Number(match[2]) + 1).padStart(match[2].length, '0')}`;
 };
@@ -669,7 +678,7 @@ export const FinanceModel = {
     }
 
     const next = maxSeq + 1;
-    return `${prefix}C${String(next).padStart(2, '0')}`;
+    return `${prefix}${String(next).padStart(3, '0')}`;
   },
 
   getLastInvoiceNumber: async ({ year, month, includeArchived = true } = {}) => {
