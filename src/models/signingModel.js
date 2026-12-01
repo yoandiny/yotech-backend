@@ -23,6 +23,7 @@ export const ensureSigningsTable = async () => {
       yotech_slug VARCHAR(80),
       client_slug VARCHAR(80),
       client_token VARCHAR(64) UNIQUE NOT NULL,
+      yotech_token VARCHAR(64) UNIQUE,
       yotech_completed_at TIMESTAMP,
       client_completed_at TIMESTAMP,
       completed_at TIMESTAMP,
@@ -31,6 +32,8 @@ export const ensureSigningsTable = async () => {
     )
   `);
   await query(`ALTER TABLE document_signings ADD COLUMN IF NOT EXISTS yotech_email VARCHAR(100)`);
+  await query(`ALTER TABLE document_signings ADD COLUMN IF NOT EXISTS yotech_token VARCHAR(64)`);
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS document_signings_yotech_token_idx ON document_signings (yotech_token)`);
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS document_signings_source_idx ON document_signings (source_type, source_id)`);
   ready = true;
 };
@@ -69,8 +72,14 @@ export const SigningModel = {
 
   getByToken: async (token) => {
     await ensureSigningsTable();
-    const result = await query('SELECT * FROM document_signings WHERE client_token = $1', [token]);
-    return mapRow(result.rows[0]);
+    const result = await query(
+      'SELECT * FROM document_signings WHERE client_token = $1 OR yotech_token = $1 LIMIT 1',
+      [token]
+    );
+    const row = mapRow(result.rows[0]);
+    if (!row) return null;
+    row.token_role = row.client_token === token ? 'client' : 'yotech';
+    return row;
   },
 
   getBySource: async (sourceType, sourceId) => {
@@ -95,6 +104,7 @@ export const SigningModel = {
     await ensureSigningsTable();
     const existing = await SigningModel.getBySource(data.source_type, data.source_id);
     const token = existing?.client_token || newToken();
+    const yotechToken = existing?.yotech_token || newToken();
     if (existing) {
       const result = await query(
         `UPDATE document_signings SET
@@ -110,6 +120,7 @@ export const SigningModel = {
           client_embed_src = $11,
           yotech_slug = $12,
           client_slug = $13,
+          yotech_token = $14,
           yotech_completed_at = NULL,
           client_completed_at = NULL,
           completed_at = NULL,
@@ -129,7 +140,8 @@ export const SigningModel = {
           data.yotech_embed_src,
           data.client_embed_src,
           data.yotech_slug || null,
-          data.client_slug || null
+          data.client_slug || null,
+          yotechToken
         ]
       );
       return mapRow(result.rows[0]);
@@ -138,8 +150,8 @@ export const SigningModel = {
     const result = await query(
       `INSERT INTO document_signings (
         source_type, source_id, title, client_name, client_email, yotech_email, status, positions, page_count,
-        docuseal_submission_id, yotech_embed_src, client_embed_src, yotech_slug, client_slug, client_token
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        docuseal_submission_id, yotech_embed_src, client_embed_src, yotech_slug, client_slug, client_token, yotech_token
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
       RETURNING *`,
       [
         data.source_type,
@@ -156,7 +168,8 @@ export const SigningModel = {
         data.client_embed_src,
         data.yotech_slug || null,
         data.client_slug || null,
-        token
+        token,
+        yotechToken
       ]
     );
     return mapRow(result.rows[0]);

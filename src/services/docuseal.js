@@ -105,7 +105,13 @@ export const createPdfSubmission = async ({
   actor,
   positions,
   page,
-  completedRedirectUrl
+  completedRedirectUrl,
+  clientRole = 'Client',
+  yotechRole = 'YoTech',
+  clientPhone,
+  yotechPhone,
+  sendSms = false,
+  sendEmail = false
 }) => {
   const layout = normalizeSignaturePositions(positions, page);
   const signer = resolveYotechSigner({ actor, fallbackEmail: yotechEmail });
@@ -128,33 +134,43 @@ export const createPdfSubmission = async ({
     throw error;
   }
 
+  const clientSubmitter = {
+    role: clientRole,
+    email: clientEmail,
+    name: client?.name || undefined,
+    ...(clientPhone ? { phone: String(clientPhone).trim() } : {})
+  };
+  const yotechSubmitter = {
+    role: yotechRole,
+    email: companyEmail,
+    name: yotechName || signer.name,
+    ...(yotechPhone ? { phone: String(yotechPhone).trim() } : {})
+  };
+
   const submitters = await requestJson('/api/submissions/pdf', {
     method: 'POST',
     body: {
       name,
-      send_email: false,
-      send_sms: false,
+      send_email: Boolean(sendEmail),
+      send_sms: Boolean(sendSms),
       order: 'random',
       completed_redirect_url: completedRedirectUrl || undefined,
-      submitters: [
-        { role: 'Client', email: clientEmail, name: client?.name || undefined },
-        { role: 'YoTech', email: companyEmail, name: yotechName || signer.name }
-      ],
+      submitters: [clientSubmitter, yotechSubmitter],
       documents: [{
         name,
         file,
         fields: [
           {
-            name: 'Signature Client',
+            name: `Signature ${clientRole}`,
             type: 'signature',
-            role: 'Client',
+            role: clientRole,
             required: true,
             areas: [{ x: layout.client.x, y: layout.client.y, w: layout.client.w, h: layout.client.h, page: layout.client.page }]
           },
           {
-            name: 'Signature YoTech',
+            name: `Signature ${yotechRole}`,
             type: 'signature',
-            role: 'YoTech',
+            role: yotechRole,
             required: true,
             areas: [{ x: layout.yotech.x, y: layout.yotech.y, w: layout.yotech.w, h: layout.yotech.h, page: layout.yotech.page }]
           }
@@ -165,28 +181,28 @@ export const createPdfSubmission = async ({
 
   const list = Array.isArray(submitters) ? submitters : [];
   const byRole = (role) => list.find((item) => String(item.role || '').toLowerCase() === role.toLowerCase());
-  const clientSubmitter = byRole('Client') || list[0];
-  const yotechSubmitter = byRole('YoTech') || list[1];
-  if (!clientSubmitter?.embed_src || !yotechSubmitter?.embed_src) {
+  const clientResult = byRole(clientRole) || list[0];
+  const yotechResult = byRole(yotechRole) || list[1];
+  if (!clientResult?.embed_src || !yotechResult?.embed_src) {
     const error = new Error('YoSign n’a pas renvoyé les liens d’embed des signataires.');
     error.status = 502;
     throw error;
   }
 
   return {
-    submissionId: clientSubmitter.submission_id || yotechSubmitter.submission_id,
+    submissionId: clientResult.submission_id || yotechResult.submission_id,
     positions: layout,
     client: {
-      email: clientSubmitter.email,
-      slug: clientSubmitter.slug,
-      embed_src: clientSubmitter.embed_src,
-      status: clientSubmitter.status
+      email: clientResult.email,
+      slug: clientResult.slug,
+      embed_src: clientResult.embed_src,
+      status: clientResult.status
     },
     yotech: {
-      email: yotechSubmitter.email,
-      slug: yotechSubmitter.slug,
-      embed_src: yotechSubmitter.embed_src,
-      status: yotechSubmitter.status
+      email: yotechResult.email,
+      slug: yotechResult.slug,
+      embed_src: yotechResult.embed_src,
+      status: yotechResult.status
     }
   };
 };

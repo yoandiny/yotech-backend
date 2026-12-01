@@ -10,6 +10,8 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
     employee_name: 'Rakoto Jean',
     job_title: 'Développeur',
     department: 'Technique',
+    employee_email: 'rakoto@example.mg',
+    employee_phone: '0340000000',
     report_type: 'mission',
     mission_object: 'Mission de prospection à Toamasina',
     destination: 'Toamasina',
@@ -20,6 +22,8 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
     coverage: 'company',
     advance_amount: 50000,
     manager_name: 'Directeur général',
+    manager_email: 'gerant@example.mg',
+    manager_phone: '0341111111',
     notes: 'Mission client',
     items: [
       {
@@ -41,6 +45,8 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   assert.match(created.reference, /^NF-\d{4}-0001$/);
   assert.equal(created.status, 'draft');
   assert.equal(created.coverage, 'company');
+  assert.equal(created.employee_email, 'rakoto@example.mg');
+  assert.equal(created.manager_email, 'gerant@example.mg');
   assert.equal(Number(created.total_amount), 200000);
   assert.equal(created.items.length, 2);
   assert.equal(created.items[0].receipt, null);
@@ -54,6 +60,16 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   const listed = await ExpenseReportModel.getAll({ search: 'toamasina', type: 'mission' });
   assert.equal(listed.length, 1);
   assert.equal(listed[0].items_count, 2);
+
+  const withContacts = await ExpenseReportModel.updateSigningContacts(created.id, {
+    employee_email: 'rakoto.jean@example.mg',
+    manager_email: 'direction@example.mg',
+    manager_phone: '0342222222'
+  });
+  assert.equal(withContacts.employee_email, 'rakoto.jean@example.mg');
+  assert.equal(withContacts.manager_email, 'direction@example.mg');
+  assert.equal(withContacts.manager_phone, '0342222222');
+  assert.equal(withContacts.status, 'submitted');
 
   const updated = await ExpenseReportModel.update(created.id, {
     employee_name: 'Rakoto Jean',
@@ -115,6 +131,25 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   const deleted = await ExpenseReportModel.delete(second.id);
   assert.equal(deleted.id, second.id);
   assert.equal(await ExpenseReportModel.getById(second.id), null);
+
+  // Les liens publics du collaborateur et du gérant pointent vers le bon embed.
+  const { SigningModel } = await import('../src/models/signingModel.js');
+  const signing = await SigningModel.upsertSent({
+    source_type: 'expense_report',
+    source_id: String(created.id),
+    title: 'Note de frais de test',
+    client_name: 'Rakoto Jean',
+    client_email: 'rakoto@example.mg',
+    yotech_email: 'gerant@example.mg',
+    status: 'sent',
+    client_embed_src: 'embed-client',
+    yotech_embed_src: 'embed-manager'
+  });
+  assert.ok(signing.client_token);
+  assert.ok(signing.yotech_token);
+  assert.notEqual(signing.client_token, signing.yotech_token);
+  assert.equal((await SigningModel.getByToken(signing.client_token)).token_role, 'client');
+  assert.equal((await SigningModel.getByToken(signing.yotech_token)).token_role, 'yotech');
 
   await assert.rejects(
     () => ExpenseReportModel.create({ employee_name: '', items: [] }),

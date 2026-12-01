@@ -1,6 +1,7 @@
 import { FinanceModel } from '../models/financeModel.js';
 import { ContractModel } from '../models/contractModel.js';
 import { SigningModel } from '../models/signingModel.js';
+import { ExpenseReportModel } from '../models/expenseReportModel.js';
 import {
   createPdfSubmission,
   docusealConfig,
@@ -16,6 +17,7 @@ const withPublicLink = (row) => {
   return {
     ...row,
     client_sign_url: `${publicAppUrl}/sign/${row.client_token}`,
+    yotech_sign_url: row.yotech_token ? `${publicAppUrl}/sign/${row.yotech_token}` : null,
     script_src: `${url}/js/form.js`
   };
 };
@@ -23,14 +25,16 @@ const withPublicLink = (row) => {
 const publicView = (row) => {
   if (!row) return null;
   const { url } = docusealConfig();
+  const isManager = row.token_role === 'yotech';
   return {
     id: row.id,
     title: row.title,
     client_name: row.client_name,
     status: row.status,
-    embed_src: row.client_embed_src,
+    role: row.token_role || 'client',
+    embed_src: isManager ? row.yotech_embed_src : row.client_embed_src,
     script_src: `${url}/js/form.js`,
-    completed: Boolean(row.client_completed_at)
+    completed: isManager ? Boolean(row.yotech_completed_at) : Boolean(row.client_completed_at)
   };
 };
 
@@ -115,15 +119,32 @@ const pendingDocuments = async () => {
   return [...quotes, ...docs];
 };
 
+const syncExpenseReportStatus = async (signing) => {
+  if (!signing || signing.source_type !== 'expense_report' || signing.status !== 'completed') return;
+  try {
+    await ExpenseReportModel.setStatus(signing.source_id, 'approved');
+  } catch (error) {
+    console.warn('Impossible de valider la note de frais après signature :', error.message);
+  }
+};
+
 const applySubmissionStatus = async (signing, submission) => {
   const submitters = Array.isArray(submission?.submitters) ? submission.submitters : [];
   const completed = (item) => Boolean(item?.completed_at);
-  const client = submitters.find((item) => String(item.role || item.name || '').toLowerCase() === 'client');
-  const yotech = submitters.find((item) => String(item.role || item.name || '').toLowerCase() === 'yotech');
-  return SigningModel.applyProgress(signing.id, {
+  const roleMatches = (item, aliases) =>
+    aliases.includes(String(item.role || item.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''));
+  const client =
+    submitters.find((item) => signing.client_email && item.email === signing.client_email) ||
+    submitters.find((item) => roleMatches(item, ['client', 'collaborateur']));
+  const yotech =
+    submitters.find((item) => signing.yotech_email && item.email === signing.yotech_email) ||
+    submitters.find((item) => roleMatches(item, ['yotech', 'gerant', 'gérant']));
+  const updated = await SigningModel.applyProgress(signing.id, {
     clientCompleted: completed(client) || Boolean(signing.client_completed_at),
     yotechCompleted: completed(yotech) || Boolean(signing.yotech_completed_at)
   });
+  await syncExpenseReportStatus(updated);
+  return updated;
 };
 
 export const SigningController = {
@@ -236,6 +257,7 @@ export const SigningController = {
         yotechCompleted: role === 'yotech' || role === 'both',
         clientCompleted: role === 'client' || role === 'both'
       });
+      await syncExpenseReportStatus(updated);
       res.json(withPublicLink(updated));
     } catch (error) {
       res.status(500).json({ error: error.message || 'Internal Server Error' });
@@ -256,8 +278,12 @@ export const SigningController = {
     try {
       const signing = await SigningModel.getByToken(req.params.token);
       if (!signing) return res.status(404).json({ error: 'Lien de signature invalide ou expiré.' });
-      const updated = await SigningModel.applyProgress(signing.id, { clientCompleted: true });
-      res.json(publicView(updated));
+      const updated = await SigningModel.applyProgress(
+        signing.id,
+        signing.token_role === 'yotech' ? { yotechCompleted: true } : { clientCompleted: true }
+      );
+      await syncExpenseReportStatus(updated);
+      res.json(publicView({ ...updated, token_role: signing.token_role }));
     } catch (error) {
       res.status(500).json({ error: error.message || 'Internal Server Error' });
     }
@@ -277,7 +303,8 @@ export const SigningController = {
       const signing = await SigningModel.getBySubmissionId(submissionId);
       if (!signing) return res.json({ ok: true });
       if (eventType === 'submission.completed') {
-        await SigningModel.applyProgress(signing.id, { yotechCompleted: true, clientCompleted: true });
+        const updated = await SigningModel.applyProgress(signing.id, { yotechCompleted: true, clientCompleted: true });
+        await syncExpenseReportStatus(updated);
       } else {
         await applySubmissionStatus(signing, data);
       }

@@ -73,6 +73,8 @@ const normalizeReport = (data = {}) => {
     employee_name: asText(data.employee_name),
     job_title: asText(data.job_title),
     department: asText(data.department),
+    employee_email: asText(data.employee_email),
+    employee_phone: asText(data.employee_phone, 30),
     report_type: reportType,
     mission_object: asText(data.mission_object, 2000),
     destination: asText(data.destination),
@@ -84,6 +86,8 @@ const normalizeReport = (data = {}) => {
     advance_amount: asNumber(data.advance_amount),
     status,
     manager_name: asText(data.manager_name),
+    manager_email: asText(data.manager_email),
+    manager_phone: asText(data.manager_phone, 30),
     notes: asText(data.notes, 5000),
     total_amount: items.reduce((sum, item) => sum + item.amount, 0),
     items
@@ -146,6 +150,8 @@ export const ensureExpenseReportsTable = async () => {
       employee_name VARCHAR(255) NOT NULL,
       job_title VARCHAR(255),
       department VARCHAR(255),
+      employee_email VARCHAR(100),
+      employee_phone VARCHAR(30),
       report_type VARCHAR(50) NOT NULL DEFAULT 'mission',
       mission_object TEXT,
       destination VARCHAR(255),
@@ -158,6 +164,8 @@ export const ensureExpenseReportsTable = async () => {
       total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
       status VARCHAR(20) NOT NULL DEFAULT 'draft',
       manager_name VARCHAR(255),
+      manager_email VARCHAR(100),
+      manager_phone VARCHAR(30),
       notes TEXT,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -179,6 +187,10 @@ export const ensureExpenseReportsTable = async () => {
   `);
 
   await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS coverage VARCHAR(30) NOT NULL DEFAULT 'reimbursement'`);
+  await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS employee_email VARCHAR(100)`);
+  await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS employee_phone VARCHAR(30)`);
+  await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS manager_email VARCHAR(100)`);
+  await query(`ALTER TABLE expense_reports ADD COLUMN IF NOT EXISTS manager_phone VARCHAR(30)`);
   await query(`CREATE INDEX IF NOT EXISTS expense_reports_status_idx ON expense_reports (status)`);
   await query(`CREATE INDEX IF NOT EXISTS expense_reports_type_idx ON expense_reports (report_type)`);
   await query(`CREATE INDEX IF NOT EXISTS expense_report_items_report_idx ON expense_report_items (report_id)`);
@@ -262,16 +274,21 @@ export const ExpenseReportModel = {
       const reference = await generateReference(client);
       const inserted = await client.query(
         `INSERT INTO expense_reports (
-          reference, employee_name, job_title, department, report_type, mission_object,
-          destination, period_start, period_end, report_date, currency, coverage, advance_amount,
-          total_amount, status, manager_name, notes
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+          reference, employee_name, job_title, department, employee_email, employee_phone,
+          report_type, mission_object, destination, period_start, period_end, report_date,
+          currency, coverage, advance_amount, total_amount, status,
+          manager_name, manager_email, manager_phone, notes
+        ) VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21
+        )
         RETURNING id`,
         [
           reference,
           report.employee_name,
           report.job_title,
           report.department,
+          report.employee_email,
+          report.employee_phone,
           report.report_type,
           report.mission_object,
           report.destination,
@@ -284,6 +301,8 @@ export const ExpenseReportModel = {
           report.total_amount,
           report.status,
           report.manager_name,
+          report.manager_email,
+          report.manager_phone,
           report.notes
         ]
       );
@@ -324,19 +343,23 @@ export const ExpenseReportModel = {
           employee_name = $2,
           job_title = $3,
           department = $4,
-          report_type = $5,
-          mission_object = $6,
-          destination = $7,
-          period_start = $8,
-          period_end = $9,
-          report_date = $10,
-          currency = $11,
-          coverage = $12,
-          advance_amount = $13,
-          total_amount = $14,
-          status = $15,
-          manager_name = $16,
-          notes = $17,
+          employee_email = $5,
+          employee_phone = $6,
+          report_type = $7,
+          mission_object = $8,
+          destination = $9,
+          period_start = $10,
+          period_end = $11,
+          report_date = $12,
+          currency = $13,
+          coverage = $14,
+          advance_amount = $15,
+          total_amount = $16,
+          status = $17,
+          manager_name = $18,
+          manager_email = $19,
+          manager_phone = $20,
+          notes = $21,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = $1`,
         [
@@ -344,6 +367,8 @@ export const ExpenseReportModel = {
           report.employee_name,
           report.job_title,
           report.department,
+          report.employee_email,
+          report.employee_phone,
           report.report_type,
           report.mission_object,
           report.destination,
@@ -356,6 +381,8 @@ export const ExpenseReportModel = {
           report.total_amount,
           report.status,
           report.manager_name,
+          report.manager_email,
+          report.manager_phone,
           report.notes
         ]
       );
@@ -379,6 +406,35 @@ export const ExpenseReportModel = {
     const result = await query(
       `UPDATE expense_reports SET status = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING id`,
       [id, status]
+    );
+    if (!result.rows[0]) return null;
+    return ExpenseReportModel.getById(id);
+  },
+
+  updateSigningContacts: async (id, contacts = {}) => {
+    await ensureExpenseReportsTable();
+    const existing = await ExpenseReportModel.getById(id);
+    if (!existing) return null;
+
+    const result = await query(
+      `UPDATE expense_reports SET
+        employee_email = $2,
+        employee_phone = $3,
+        manager_name = $4,
+        manager_email = $5,
+        manager_phone = $6,
+        status = CASE WHEN status = 'draft' THEN 'submitted' ELSE status END,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING id`,
+      [
+        id,
+        contacts.employee_email !== undefined ? contacts.employee_email || null : existing.employee_email,
+        contacts.employee_phone !== undefined ? contacts.employee_phone || null : existing.employee_phone,
+        contacts.manager_name !== undefined ? contacts.manager_name || null : existing.manager_name,
+        contacts.manager_email !== undefined ? contacts.manager_email || null : existing.manager_email,
+        contacts.manager_phone !== undefined ? contacts.manager_phone || null : existing.manager_phone
+      ]
     );
     if (!result.rows[0]) return null;
     return ExpenseReportModel.getById(id);

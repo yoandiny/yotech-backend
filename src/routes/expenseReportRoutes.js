@@ -6,6 +6,7 @@ const router = express.Router();
 router.get('/stats', ExpenseReportController.getStats);
 router.get('/', ExpenseReportController.getAll);
 router.post('/', ExpenseReportController.create);
+router.post('/:id/sign', ExpenseReportController.requestSignature);
 router.get('/:id/receipt-url', ExpenseReportController.getReceiptUrl);
 router.get('/:id', ExpenseReportController.getById);
 router.put('/:id', ExpenseReportController.update);
