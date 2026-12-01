@@ -152,17 +152,36 @@ test('notes de frais : création, totaux, statuts, filtres et suppression', asyn
   assert.equal((await SigningModel.getByToken(signing.client_token)).token_role, 'client');
   assert.equal((await SigningModel.getByToken(signing.yotech_token)).token_role, 'yotech');
 
-  // Le responsable peut être choisi depuis la base des employés.
+  // Le responsable peut être choisi depuis la base des employés ou des comptes ERP.
   await pool.query(
     `INSERT INTO employees (full_name, email, phone, base_salary, job_title, status)
      VALUES ($1, $2, $3, $4, $5, $6)`,
     ['Gérant Test', 'gerant.test@example.mg', '0343333333', 1000, 'Gérant', 'ACTIVE']
   );
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(255)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS given_names VARCHAR(255)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS family_name VARCHAR(255)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(20)`);
+  await pool.query(
+    `INSERT INTO users (username, email, display_name, given_names, family_name, role)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    ['Giovanni', 'giovanni@example.mg', 'Giovanni Haskett LACOUTURE', 'Giovanni Haskett', 'LACOUTURE', 'admin']
+  );
   const managers = await ExpenseReportModel.listManagers();
   const manager = managers.find((item) => item.full_name === 'Gérant Test');
   assert.ok(manager);
+  assert.equal(manager.source, 'employee');
   assert.equal(manager.email, 'gerant.test@example.mg');
   assert.equal(manager.phone, '0343333333');
+
+  const userManager = managers.find(
+    (item) => item.source === 'user' && item.full_name === 'Giovanni Haskett LACOUTURE'
+  );
+  assert.ok(userManager);
+  assert.equal(userManager.email, 'giovanni@example.mg');
+  assert.equal(userManager.phone, null);
+  assert.equal(userManager.job_title, 'Administrateur');
 
   await assert.rejects(
     () => ExpenseReportModel.create({ employee_name: '', items: [] }),

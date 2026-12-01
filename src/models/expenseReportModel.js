@@ -265,18 +265,56 @@ export const ExpenseReportModel = {
 
   listManagers: async () => {
     await ensureExpenseReportsTable();
+    const managers = [];
+
     try {
       const result = await query(
-        `SELECT id, full_name, email, phone, job_title
+        `SELECT id, full_name, email, phone, job_title, 'employee' AS source
          FROM employees
          WHERE COALESCE(status, 'ACTIVE') = 'ACTIVE'
          ORDER BY full_name ASC`
       );
-      return result.rows;
+      managers.push(...result.rows);
     } catch (error) {
-      console.warn('Impossible de lister les responsables :', error.message);
-      return [];
+      console.warn('Impossible de lister les employés responsables :', error.message);
     }
+
+    try {
+      // Les comptes ERP/Casdoor (dont le gérant) ne sont pas toujours dupliqués
+      // dans les employés. On les ajoute, sans doublonner les e-mails connus.
+      const result = await query(
+        `SELECT id,
+                COALESCE(
+                  NULLIF(TRIM(display_name), ''),
+                  NULLIF(TRIM(COALESCE(given_names, '') || ' ' || COALESCE(family_name, '')), ''),
+                  username
+                ) AS full_name,
+                email,
+                NULL::varchar AS phone,
+                CASE role
+                  WHEN 'admin' THEN 'Administrateur'
+                  WHEN 'associate' THEN 'Associé'
+                  ELSE role
+                END AS job_title,
+                'user' AS source
+         FROM users
+         ORDER BY full_name ASC`
+      );
+      const knownEmails = new Set(
+        managers.map((manager) => String(manager.email || '').trim().toLowerCase()).filter(Boolean)
+      );
+      for (const user of result.rows) {
+        const email = String(user.email || '').trim().toLowerCase();
+        if (email && knownEmails.has(email)) continue;
+        managers.push(user);
+      }
+    } catch (error) {
+      console.warn('Impossible de lister les comptes responsables :', error.message);
+    }
+
+    return managers.sort((a, b) =>
+      String(a.full_name || '').localeCompare(String(b.full_name || ''), 'fr')
+    );
   },
 
   create: async (data = {}) => {
