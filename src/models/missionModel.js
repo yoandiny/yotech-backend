@@ -306,6 +306,36 @@ export const MissionModel = {
     return result.rows;
   },
 
+  findPaymentByFinanceId: async (financeId) => {
+    await ensureMissionsSchema();
+    if (!financeId) return null;
+    const result = await query(
+      `SELECT * FROM mission_payments WHERE finance_id IS NOT NULL AND finance_id::text = $1 LIMIT 1`,
+      [String(financeId)]
+    );
+    return result.rows[0] || null;
+  },
+
+  listUnassignedIncome: async () => {
+    await ensureMissionsSchema();
+    const result = await query(`
+      SELECT f.id, f.description, f.amount, f.total_amount, f.date_transaction,
+             f.client_name, f.currency, f.accounting_status, f.cash_account_id,
+             f.type_transaction
+      FROM finances f
+      WHERE COALESCE(f.is_quote, FALSE) = FALSE
+        AND COALESCE(f.archived, FALSE) = FALSE
+        AND f.type_transaction = 'revenu'
+        AND NOT EXISTS (
+          SELECT 1 FROM mission_payments p
+          WHERE p.finance_id IS NOT NULL AND p.finance_id::text = f.id::text
+        )
+      ORDER BY f.date_transaction DESC
+      LIMIT 80
+    `);
+    return result.rows;
+  },
+
   addPayment: async (data) => {
     await ensureMissionsSchema();
     const result = await query(

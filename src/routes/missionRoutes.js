@@ -8,6 +8,7 @@ router.get('/stats', MissionController.getStats);
 
 // CRUD
 router.get('/',    MissionController.getAll);
+router.get('/unassigned-income', MissionController.listUnassignedIncome);
 router.get('/:id/payments', MissionController.listPayments);
 router.get('/:id', MissionController.getById);
 router.post('/',   MissionController.create);

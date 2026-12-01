@@ -115,3 +115,41 @@ test('échéances 40/40 puis solde 20 : 4191 puis 411/706, 411 net 0', async () 
     );
   }, AccountingError);
 });
+
+test('un encaissement existant peut être rattaché à une mission', async () => {
+  const bank = (await AccountingModel.listCashAccounts()).find((item) => item.kind === 'bank');
+  const tx = await FinanceModel.addTransaction({
+    description: 'Virement client déjà en historique',
+    amount: 400000,
+    type: 'revenu',
+    date: new Date().toISOString().split('T')[0],
+    currency: 'MGA',
+    client_name: 'Client Existant'
+  });
+  const available = await MissionModel.listUnassignedIncome();
+  assert.ok(available.some((row) => String(row.id) === String(tx.id)));
+
+  const { MissionController } = await import('../src/controllers/missionController.js');
+  const created = await MissionModel.create({
+    title: 'Mission rattachée',
+    client_name: 'Client Existant',
+    budget: 1000000,
+    status: 'prospect'
+  });
+  const res = {
+    code: 0,
+    body: null,
+    status(code) { this.code = code; return this; },
+    json(body) { this.body = body; return this; }
+  };
+  await MissionController.addPayment({
+    params: { id: created.id },
+    body: { finance_id: tx.id, cash_account_id: bank.id },
+    actor: {}
+  }, res);
+  assert.equal(res.code, 201);
+  assert.equal(Number(res.body.mission.paid_total), 400000);
+  assert.equal(res.body.mission.status, 'en_cours');
+  const leftover = await MissionModel.listUnassignedIncome();
+  assert.ok(!leftover.some((row) => String(row.id) === String(tx.id)));
+});

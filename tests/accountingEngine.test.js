@@ -73,3 +73,21 @@ test('les états financiers s’appuient sur mapping_key, pas sur le numéro de 
   assert.equal(split.debit_balance, 300);
   assert.equal(split.credit_balance, 0);
 });
+
+test('le bilan sépare actif et passif et rattache les comptes', () => {
+  const structures = [
+    { report_type: 'balance', section_code: 'ASSET', section_label: 'Actif', mapping_key: 'ASSET_CASH', group_label: 'Trésorerie' },
+    { report_type: 'balance', section_code: 'EQUITY', section_label: 'Capitaux propres', mapping_key: 'EQUITY', group_label: 'Capitaux propres' },
+    { report_type: 'balance', section_code: 'LIABILITY', section_label: 'Dettes', mapping_key: 'LIABILITY_CURRENT', group_label: 'Dettes d’exploitation' }
+  ];
+  const sections = buildStatement([
+    { mapping_key: 'ASSET_CASH', code: '512', name: 'Banques', debit: 1500, credit: 200 },
+    { mapping_key: 'EQUITY', code: '101', name: 'Capital', debit: 0, credit: 1000 },
+    { mapping_key: 'LIABILITY_CURRENT', code: '4191', name: 'Acomptes reçus', debit: 0, credit: 300 }
+  ], structures, 'balance');
+  const actif = sections.find((s) => s.code === 'ASSET');
+  const passif = sections.filter((s) => s.code !== 'ASSET');
+  assert.equal(actif.total, 1300);
+  assert.equal(actif.groups[0].accounts[0].code, '512');
+  assert.equal(passif.reduce((sum, s) => sum + s.total, 0), 1300);
+});

@@ -124,10 +124,21 @@ export const buildStatement = (rows, structures, reportType) => {
     const net = item.section_code === 'ASSET' || item.section_code === 'EXPENSE'
       ? round2(amounts.debit - amounts.credit)
       : round2(amounts.credit - amounts.debit);
+    const accounts = rows
+      .filter((row) => row.mapping_key === item.mapping_key && row.code)
+      .map((row) => {
+        const amount = item.section_code === 'ASSET' || item.section_code === 'EXPENSE'
+          ? round2(Number(row.debit || 0) - Number(row.credit || 0))
+          : round2(Number(row.credit || 0) - Number(row.debit || 0));
+        return { code: row.code, name: row.name, amount };
+      })
+      .filter((row) => row.amount !== 0)
+      .sort((a, b) => String(a.code).localeCompare(String(b.code), 'fr', { numeric: true }));
     section.groups.push({
       mapping_key: item.mapping_key,
       label: item.group_label,
-      amount: net
+      amount: net,
+      accounts
     });
     section.total = round2(section.total + net);
   });
