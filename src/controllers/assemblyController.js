@@ -141,6 +141,9 @@ export const AssemblyController = {
       if (assembly.status !== 'final') {
         return res.status(403).json({ error: 'Finalisez le procès-verbal avant de l’envoyer en signature.' });
       }
+      if (assembly.answers?.electronic_signature === false) {
+        return res.status(403).json({ error: 'Ce procès-verbal est marqué comme non signé électroniquement.' });
+      }
 
       const { pdf_base64, positions, page_count } = req.body || {};
       if (!pdf_base64) return res.status(400).json({ error: 'Le PDF du procès-verbal est obligatoire.' });
