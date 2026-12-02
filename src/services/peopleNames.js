@@ -104,7 +104,9 @@ export const applyLegalNamesToAssembly = (answers = {}, people = [], managers = 
       registry_id: associate.registry_id || match.id,
       given_names: match.given_names,
       family_name: match.family_name,
-      name: match.legal_name || match.name || associate.name
+      name: match.legal_name || match.name || associate.name,
+      email: associate.email || match.email || '',
+      phone: associate.phone || match.phone || ''
     };
   });
 

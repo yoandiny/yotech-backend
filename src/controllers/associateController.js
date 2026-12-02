@@ -135,6 +135,7 @@ export const AssociateController = {
       const { shares, user_id, new_user } = req.body;
       let name = req.body.name;
       let email = req.body.email;
+      const phone = req.body.phone;
 
       let userId = user_id || null;
       if (userId && !new_user?.username) {
@@ -179,6 +180,7 @@ export const AssociateController = {
         user_id: userId,
         name: name.trim(),
         email: email || null,
+        phone: phone || null,
         shares,
         status: active.length === 0 ? 'active' : 'pending'
       });
@@ -233,7 +235,8 @@ export const AssociateController = {
       }
       const updated = await AssociateModel.update(req.params.id, {
         name: req.body.name,
-        email: req.body.email
+        email: req.body.email,
+        phone: req.body.phone
       });
       res.json(updated);
     } catch (error) {

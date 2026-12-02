@@ -220,6 +220,118 @@ export const createPdfSubmission = async ({
   };
 };
 
+/**
+ * Envoie un document à plusieurs signataires (ex. les associés lors d'une AG).
+ * Chaque signataire possède sa propre zone de signature sur le PDF et reçoit,
+ * si un téléphone est renseigné, un SMS de demande de signature via YoSign.
+ */
+export const createMultiSignerSubmission = async ({
+  name,
+  pdfBase64,
+  signers = [],
+  positions = {},
+  page,
+  completedRedirectUrl,
+  sendSms = false,
+  sendEmail = false
+}) => {
+  const fallbackPage = Math.max(1, Number(page) || 1);
+  const prepared = [];
+  const usedRoles = new Set();
+
+  signers.forEach((item, index) => {
+    const email = String(item?.email || '').trim();
+    if (!email) return;
+    const baseRole = String(item?.role || item?.name || `Associé ${index + 1}`).trim() || `Associé ${index + 1}`;
+    let role = baseRole;
+    let suffix = 2;
+    while (usedRoles.has(role.toLowerCase())) {
+      role = `${baseRole} ${suffix}`;
+      suffix += 1;
+    }
+    usedRoles.add(role.toLowerCase());
+    const fallbackArea = {
+      x: 0.08 + (index % 2) * 0.46,
+      y: 0.82,
+      w: 0.38,
+      h: 0.07,
+      page: fallbackPage
+    };
+    const rawArea = positions?.areas?.[item.key] || positions?.[item.key] || fallbackArea;
+    const area = clampArea(rawArea, fallbackArea);
+    prepared.push({
+      key: String(item.key || role),
+      name: String(item.name || '').trim() || role,
+      role,
+      email,
+      phone: normalizePhone(item.phone),
+      area: { ...area, page: Math.max(1, Number(rawArea?.page) || fallbackPage) }
+    });
+  });
+
+  if (!prepared.length) {
+    const error = new Error('Aucun signataire avec e-mail n’a été fourni.');
+    error.status = 400;
+    throw error;
+  }
+
+  const file = stripPdfBase64(pdfBase64);
+  if (!file) {
+    const error = new Error('Le PDF à signer est vide.');
+    error.status = 400;
+    throw error;
+  }
+
+  const submitters = prepared.map((signer) => ({
+    role: signer.role,
+    email: signer.email,
+    name: signer.name,
+    ...(signer.phone ? { phone: signer.phone } : {})
+  }));
+
+  const fields = prepared.map((signer) => ({
+    name: `Signature ${signer.role}`,
+    type: 'signature',
+    role: signer.role,
+    required: true,
+    areas: [signer.area]
+  }));
+
+  const response = await requestJson('/api/submissions/pdf', {
+    method: 'POST',
+    body: {
+      name,
+      send_email: Boolean(sendEmail),
+      send_sms: Boolean(sendSms),
+      order: 'random',
+      completed_redirect_url: completedRedirectUrl || undefined,
+      submitters,
+      documents: [{ name, file, fields }]
+    }
+  });
+
+  const list = Array.isArray(response) ? response : [];
+  const byEmail = (email) => list.find((item) => String(item.email || '').toLowerCase() === email.toLowerCase());
+  const byRole = (role) => list.find((item) => String(item.role || '').toLowerCase() === role.toLowerCase());
+
+  return {
+    submissionId: list[0]?.submission_id || null,
+    signers: prepared.map((signer, index) => {
+      const result = byEmail(signer.email) || byRole(signer.role) || list[index] || {};
+      return {
+        key: signer.key,
+        name: signer.name,
+        role: signer.role,
+        email: signer.email,
+        phone: signer.phone || null,
+        slug: result.slug || null,
+        embed_src: result.embed_src || null,
+        status: result.status || 'sent'
+      };
+    })
+  };
+};
+
 export const fetchSubmission = async (submissionId) => {
   if (!submissionId) return null;
   return requestJson(`/api/submissions/${submissionId}`);

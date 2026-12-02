@@ -14,8 +14,15 @@ import {
 const withPublicLink = (row) => {
   if (!row) return row;
   const { publicAppUrl, url } = docusealConfig();
+  const signers = Array.isArray(row.signers)
+    ? row.signers.map((signer) => ({
+      ...signer,
+      sign_url: signer.token ? `${publicAppUrl}/sign/${signer.token}` : null
+    }))
+    : [];
   return {
     ...row,
+    signers,
     client_sign_url: `${publicAppUrl}/sign/${row.client_token}`,
     yotech_sign_url: row.yotech_token ? `${publicAppUrl}/sign/${row.yotech_token}` : null,
     script_src: `${url}/js/form.js`
@@ -26,15 +33,18 @@ const publicView = (row) => {
   if (!row) return null;
   const { url } = docusealConfig();
   const isManager = row.token_role === 'yotech';
+  const signer = row.token_role === 'signer' ? row.signer : null;
   return {
     id: row.id,
     title: row.title,
-    client_name: row.client_name,
+    client_name: signer?.name || row.client_name,
     status: row.status,
-    role: row.token_role || 'client',
-    embed_src: isManager ? row.yotech_embed_src : row.client_embed_src,
+    role: signer ? signer.key : (row.token_role || 'client'),
+    embed_src: signer ? signer.embed_src : (isManager ? row.yotech_embed_src : row.client_embed_src),
     script_src: `${url}/js/form.js`,
-    completed: isManager ? Boolean(row.yotech_completed_at) : Boolean(row.client_completed_at)
+    completed: signer
+      ? Boolean(signer.completed_at) || signer.status === 'completed'
+      : (isManager ? Boolean(row.yotech_completed_at) : Boolean(row.client_completed_at))
   };
 };
 
@@ -131,8 +141,26 @@ const syncExpenseReportStatus = async (signing) => {
 const applySubmissionStatus = async (signing, submission) => {
   const submitters = Array.isArray(submission?.submitters) ? submission.submitters : [];
   const completed = (item) => Boolean(item?.completed_at);
+  const normalizeRole = (value) =>
+    String(value || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
   const roleMatches = (item, aliases) =>
-    aliases.includes(String(item.role || item.name || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''));
+    aliases.map(normalizeRole).includes(normalizeRole(item.role || item.name));
+
+  if (signing.source_type === 'assembly' && Array.isArray(signing.signers)) {
+    const updatedSigners = signing.signers.map((signer) => {
+      const match =
+        submitters.find((item) => String(item.email || '').toLowerCase() === String(signer.email || '').toLowerCase())
+        || submitters.find((item) => roleMatches(item, [String(signer.role || '').toLowerCase()]));
+      const completedAt = match?.completed_at || signer.completed_at || null;
+      return {
+        ...signer,
+        completed_at: completedAt,
+        status: completedAt ? 'completed' : (signer.status || 'sent')
+      };
+    });
+    return SigningModel.replaceSigners(signing.id, updatedSigners);
+  }
+
   const client =
     submitters.find((item) => signing.client_email && item.email === signing.client_email) ||
     submitters.find((item) => roleMatches(item, ['client', 'collaborateur']));
@@ -234,6 +262,15 @@ export const SigningController = {
     }
   },
 
+  getBySource: async (req, res) => {
+    try {
+      const signing = await SigningModel.getBySource(req.params.sourceType, req.params.sourceId);
+      res.json(signing ? withPublicLink(signing) : null);
+    } catch (error) {
+      res.status(500).json({ error: error.message || 'Internal Server Error' });
+    }
+  },
+
   refresh: async (req, res) => {
     try {
       const signing = await SigningModel.getById(req.params.id);
@@ -278,6 +315,10 @@ export const SigningController = {
     try {
       const signing = await SigningModel.getByToken(req.params.token);
       if (!signing) return res.status(404).json({ error: 'Lien de signature invalide ou expiré.' });
+      if (signing.token_role === 'signer' && signing.signer?.key) {
+        const updated = await SigningModel.applySignerProgress(signing.id, signing.signer.key, true);
+        return res.json(publicView({ ...updated, token_role: 'signer', signer: updated?.signers?.find((item) => item.key === signing.signer.key) }));
+      }
       const updated = await SigningModel.applyProgress(
         signing.id,
         signing.token_role === 'yotech' ? { yotechCompleted: true } : { clientCompleted: true }
@@ -303,8 +344,20 @@ export const SigningController = {
       const signing = await SigningModel.getBySubmissionId(submissionId);
       if (!signing) return res.json({ ok: true });
       if (eventType === 'submission.completed') {
-        const updated = await SigningModel.applyProgress(signing.id, { yotechCompleted: true, clientCompleted: true });
-        await syncExpenseReportStatus(updated);
+        if (signing.source_type === 'assembly' && Array.isArray(signing.signers)) {
+          const completedAt = new Date().toISOString();
+          await SigningModel.replaceSigners(
+            signing.id,
+            signing.signers.map((signer) => ({
+              ...signer,
+              status: 'completed',
+              completed_at: signer.completed_at || completedAt
+            }))
+          );
+        } else {
+          const updated = await SigningModel.applyProgress(signing.id, { yotechCompleted: true, clientCompleted: true });
+          await syncExpenseReportStatus(updated);
+        }
       } else {
         await applySubmissionStatus(signing, data);
       }

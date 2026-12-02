@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { docusealConfig, normalizeSignaturePositions, resolveYotechSigner, stripPdfBase64 } from '../src/services/docuseal.js';
+import {
+  createMultiSignerSubmission,
+  docusealConfig,
+  normalizePhone,
+  normalizeSignaturePositions,
+  resolveYotechSigner,
+  stripPdfBase64
+} from '../src/services/docuseal.js';
 
 test('normalise les zones de signature relatives', () => {
   const layout = normalizeSignaturePositions({
@@ -37,4 +44,51 @@ test('le lien public reste yotech.mg même si ERP_PUBLIC_URL pointe erp.yotech.m
 test('extrait le base64 d’un data URI', () => {
   assert.equal(stripPdfBase64('data:application/pdf;base64,QUJD'), 'QUJD');
   assert.equal(stripPdfBase64(' QU JD '), 'QUJD');
+});
+
+test('normalise un numéro malgache pour les SMS', () => {
+  assert.equal(normalizePhone('034 12 345 67'), '+261341234567');
+  assert.equal(normalizePhone('0034 12 345 67'), '+341234567');
+  assert.equal(normalizePhone('+261 34 12 345 67'), '+261341234567');
+});
+
+test('envoie un PV d’AG à plusieurs signataires avec SMS', async () => {
+  const previousToken = process.env.DOCUSEAL_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.DOCUSEAL_API_TOKEN = 'test-token';
+  let captured = null;
+  globalThis.fetch = async (_url, options) => {
+    captured = JSON.parse(options.body);
+    return new Response(JSON.stringify([
+      { role: 'Associé 1', email: 'a@test.mg', slug: 's1', embed_src: 'e1', submission_id: 12 },
+      { role: 'Associé 2', email: 'b@test.mg', slug: 's2', embed_src: 'e2', submission_id: 12 }
+    ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const result = await createMultiSignerSubmission({
+      name: 'PV AG',
+      pdfBase64: 'data:application/pdf;base64,QUJD',
+      signers: [
+        { key: 'associate_1', name: 'Alice', role: 'Associé 1', email: 'a@test.mg', phone: '034 12 345 67' },
+        { key: 'associate_2', name: 'Bob', role: 'Associé 2', email: 'b@test.mg', phone: '' }
+      ],
+      positions: { areas: { associate_1: { x: 0.1, y: 0.8, w: 0.3, h: 0.07, page: 1 } } },
+      page: 1,
+      sendSms: true,
+      sendEmail: true
+    });
+    assert.equal(result.submissionId, 12);
+    assert.equal(result.signers.length, 2);
+    assert.equal(result.signers[0].phone, '+261341234567');
+    assert.equal(captured.send_sms, true);
+    assert.equal(captured.send_email, true);
+    assert.equal(captured.submitters.length, 2);
+    assert.equal(captured.submitters[0].phone, '+261341234567');
+    assert.equal(captured.documents[0].fields.length, 2);
+    assert.equal(captured.documents[0].fields[1].areas[0].page, 1);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken == null) delete process.env.DOCUSEAL_API_TOKEN;
+    else process.env.DOCUSEAL_API_TOKEN = previousToken;
+  }
 });

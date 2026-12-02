@@ -1,8 +1,39 @@
+import { randomBytes } from 'node:crypto';
 import { AssemblyModel } from '../models/assemblyModel.js';
 import { FinanceModel } from '../models/financeModel.js';
 import { AssociateModel } from '../models/associateModel.js';
+import { SigningModel } from '../models/signingModel.js';
 import { applyLegalNamesToAssembly, hydratePeople, listManagers } from '../services/peopleNames.js';
 import { suggestAssemblyText } from '../services/assemblyDrafting.js';
+import {
+  createMultiSignerSubmission,
+  docusealConfig,
+  isDocusealConfigured
+} from '../services/docuseal.js';
+
+const newSignerToken = () => randomBytes(24).toString('hex');
+
+const cleanSigner = (signer = {}, index = 0) => ({
+  key: String(signer.key || `signer_${index + 1}`).trim(),
+  name: String(signer.name || '').trim(),
+  role: String(signer.role || `Associé ${index + 1}`).trim(),
+  email: String(signer.email || '').trim(),
+  phone: String(signer.phone || '').trim()
+});
+
+const withSignerLinks = (signing) => {
+  if (!signing) return signing;
+  const { publicAppUrl, url } = docusealConfig();
+  const signers = (signing.signers || []).map((signer) => ({
+    ...signer,
+    sign_url: signer.token ? `${publicAppUrl}/sign/${signer.token}` : null
+  }));
+  return {
+    ...signing,
+    signers,
+    script_src: `${url}/js/form.js`
+  };
+};
 
 export const AssemblyController = {
   getAll: async (req, res) => {
@@ -87,6 +118,108 @@ export const AssemblyController = {
       console.error('Error updating assembly:', error);
       if (error.status) return res.status(error.status).json({ error: error.message });
       res.status(500).json({ error: 'Internal Server Error' });
+    }
+  },
+
+  getSigning: async (req, res) => {
+    try {
+      const signing = await SigningModel.getBySource('assembly', req.params.id);
+      res.json(signing ? withSignerLinks(signing) : null);
+    } catch (error) {
+      console.error('Error fetching assembly signing:', error);
+      res.status(500).json({ error: 'Internal Server Error' });
+    }
+  },
+
+  sign: async (req, res) => {
+    try {
+      if (!isDocusealConfigured()) {
+        return res.status(503).json({ error: 'YoSign n’est pas configuré (DOCUSEAL_API_TOKEN).' });
+      }
+      const assembly = await AssemblyModel.getById(req.params.id);
+      if (!assembly) return res.status(404).json({ error: 'Assemblée introuvable' });
+      if (assembly.status !== 'final') {
+        return res.status(403).json({ error: 'Finalisez le procès-verbal avant de l’envoyer en signature.' });
+      }
+
+      const { pdf_base64, positions, page_count } = req.body || {};
+      if (!pdf_base64) return res.status(400).json({ error: 'Le PDF du procès-verbal est obligatoire.' });
+
+      const signers = (Array.isArray(req.body?.signers) ? req.body.signers : [])
+        .map(cleanSigner)
+        .filter((signer) => signer.email);
+      if (!signers.length) {
+        return res.status(400).json({ error: 'Sélectionnez au moins un associé disposant d’un e-mail.' });
+      }
+      const seenEmails = new Set();
+      for (const signer of signers) {
+        const email = signer.email.toLowerCase();
+        if (seenEmails.has(email)) {
+          return res.status(400).json({ error: `L’adresse ${signer.email} est utilisée par plusieurs signataires.` });
+        }
+        seenEmails.add(email);
+      }
+
+      const created = await createMultiSignerSubmission({
+        name: `PV ${assembly.assembly_number || assembly.title}`,
+        pdfBase64: pdf_base64,
+        signers,
+        positions,
+        page: page_count,
+        sendSms: signers.some((signer) => signer.phone),
+        sendEmail: signers.some((signer) => !signer.phone)
+      });
+
+      const storedSigners = created.signers.map((signer) => ({
+        ...signer,
+        token: newSignerToken(),
+        completed_at: null,
+        status: 'sent'
+      }));
+      const first = storedSigners[0];
+
+      const signing = await SigningModel.upsertSent({
+        source_type: 'assembly',
+        source_id: String(assembly.id),
+        title: `PV ${assembly.assembly_number || assembly.title}`,
+        client_name: first?.name || 'Associés',
+        client_email: first?.email || null,
+        yotech_email: null,
+        status: 'sent',
+        positions: positions || {},
+        page_count: page_count || null,
+        docuseal_submission_id: created.submissionId,
+        yotech_embed_src: null,
+        client_embed_src: first?.embed_src || null,
+        yotech_slug: null,
+        client_slug: first?.slug || null,
+        signers: storedSigners
+      });
+
+      const sms = {
+        provider: 'docuseal',
+        requested: Boolean(created.signers.some((signer) => signer.phone)),
+        sent: created.signers
+          .filter((signer) => signer.phone)
+          .map((signer) => ({ name: signer.name, role: signer.role, phone: signer.phone })),
+        missing: created.signers
+          .filter((signer) => !signer.phone)
+          .map((signer) => ({ name: signer.name, role: signer.role }))
+      };
+
+      res.status(201).json({
+        signing: withSignerLinks(signing),
+        links: storedSigners.map((signer) => ({
+          key: signer.key,
+          name: signer.name,
+          role: signer.role,
+          url: `${docusealConfig().publicAppUrl}/sign/${signer.token}`
+        })),
+        sms
+      });
+    } catch (error) {
+      console.error('Error sending assembly for signature:', error);
+      res.status(error.status || 500).json({ error: error.message || 'Internal Server Error' });
     }
   },
 

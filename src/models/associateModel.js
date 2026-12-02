@@ -17,12 +17,15 @@ export const ensureAssociatesTable = async () => {
       user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
       name VARCHAR(255) NOT NULL,
       email VARCHAR(255),
+      phone VARCHAR(30),
       shares DECIMAL(15, 4) NOT NULL DEFAULT 0,
       status VARCHAR(20) NOT NULL DEFAULT 'active',
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  await query(`ALTER TABLE company_associates ADD COLUMN IF NOT EXISTS phone VARCHAR(30)`);
 
   await query(`
     CREATE TABLE IF NOT EXISTS associate_votes (
@@ -100,18 +103,18 @@ export const AssociateModel = {
     return mapRow(result.rows[0]);
   },
 
-  create: async ({ user_id, name, email, shares, status }) => {
+  create: async ({ user_id, name, email, phone, shares, status }) => {
     await ensureAssociatesTable();
     const result = await query(
-      `INSERT INTO company_associates (user_id, name, email, shares, status)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO company_associates (user_id, name, email, phone, shares, status)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [user_id || null, name.trim(), email || null, Number(shares) || 0, status || 'pending']
+      [user_id || null, name.trim(), email || null, phone || null, Number(shares) || 0, status || 'pending']
     );
     return AssociateModel.getById(result.rows[0].id);
   },
 
-  update: async (id, { user_id, name, email, shares, status }) => {
+  update: async (id, { user_id, name, email, phone, shares, status }) => {
     await ensureAssociatesTable();
     const current = await AssociateModel.getById(id);
     if (!current) return null;
@@ -120,15 +123,17 @@ export const AssociateModel = {
         user_id = $1,
         name = $2,
         email = $3,
-        shares = $4,
-        status = $5,
+        phone = $4,
+        shares = $5,
+        status = $6,
         updated_at = CURRENT_TIMESTAMP
-       WHERE id = $6
+       WHERE id = $7
        RETURNING *`,
       [
         user_id === undefined ? current.user_id : (user_id || null),
         name === undefined ? current.name : name.trim(),
         email === undefined ? current.email : email,
+        phone === undefined ? current.phone : phone,
         shares === undefined ? current.shares : Number(shares) || 0,
         status || current.status,
         id
