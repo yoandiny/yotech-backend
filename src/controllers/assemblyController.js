@@ -6,6 +6,7 @@ import { SigningModel } from '../models/signingModel.js';
 import { applyLegalNamesToAssembly, hydratePeople, listManagers } from '../services/peopleNames.js';
 import { suggestAssemblyText } from '../services/assemblyDrafting.js';
 import {
+  archiveSubmission,
   createMultiSignerSubmission,
   docusealConfig,
   isDocusealConfigured
@@ -163,6 +164,8 @@ export const AssemblyController = {
         seenEmails.add(email);
       }
 
+      const existingSigning = await SigningModel.getBySource('assembly', assembly.id);
+
       const created = await createMultiSignerSubmission({
         name: `PV ${assembly.assembly_number || assembly.title}`,
         pdfBase64: pdf_base64,
@@ -172,6 +175,14 @@ export const AssemblyController = {
         sendSms: signers.some((signer) => signer.phone),
         sendEmail: signers.some((signer) => !signer.phone)
       });
+
+      // Un renvoi crée une nouvelle soumission : on archive l'ancienne pour
+      // couper ses jobs SMS/email en attente et éviter les relances en boucle.
+      if (existingSigning?.docuseal_submission_id) {
+        await archiveSubmission(existingSigning.docuseal_submission_id).catch((error) => {
+          console.warn('Impossible d’archiver l’ancienne demande de signature :', error.message);
+        });
+      }
 
       const storedSigners = created.signers.map((signer) => ({
         ...signer,

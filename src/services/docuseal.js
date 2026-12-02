@@ -332,6 +332,12 @@ export const createMultiSignerSubmission = async ({
   };
 };
 
+/** Archive une ancienne demande pour couper ses relances SMS/email. */
+export const archiveSubmission = async (submissionId) => {
+  if (!submissionId) return null;
+  return requestJson(`/api/submissions/${submissionId}`, { method: 'DELETE' });
+};
+
 export const fetchSubmission = async (submissionId) => {
   if (!submissionId) return null;
   return requestJson(`/api/submissions/${submissionId}`);

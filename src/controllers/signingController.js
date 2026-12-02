@@ -3,6 +3,7 @@ import { ContractModel } from '../models/contractModel.js';
 import { SigningModel } from '../models/signingModel.js';
 import { ExpenseReportModel } from '../models/expenseReportModel.js';
 import {
+  archiveSubmission,
   createPdfSubmission,
   docusealConfig,
   fetchSubmission,
@@ -220,6 +221,8 @@ export const SigningController = {
         fallbackEmail: settings?.company_email
       });
 
+      const existingSigning = await SigningModel.getBySource(source.source_type, source.source_id);
+
       const created = await createPdfSubmission({
         name: source.title,
         pdfBase64: pdf_base64,
@@ -231,6 +234,14 @@ export const SigningController = {
         page: page || page_count,
         completedRedirectUrl: undefined
       });
+
+      // Un renvoi crée une nouvelle soumission : on archive l'ancienne pour
+      // couper ses jobs SMS/email en attente et éviter les relances en boucle.
+      if (existingSigning?.docuseal_submission_id) {
+        await archiveSubmission(existingSigning.docuseal_submission_id).catch((error) => {
+          console.warn('Impossible d’archiver l’ancienne demande de signature :', error.message);
+        });
+      }
 
       const signing = await SigningModel.upsertSent({
         ...source,

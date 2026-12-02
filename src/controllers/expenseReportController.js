@@ -1,7 +1,12 @@
 import { ExpenseReportModel } from '../models/expenseReportModel.js';
 import { SigningModel } from '../models/signingModel.js';
 import { storageService } from '../services/storageService.js';
-import { createPdfSubmission, docusealConfig, isDocusealConfigured } from '../services/docuseal.js';
+import {
+  archiveSubmission,
+  createPdfSubmission,
+  docusealConfig,
+  isDocusealConfigured
+} from '../services/docuseal.js';
 
 const sendError = (res, error, fallback = 'Erreur interne du serveur') => {
   if (error?.status) return res.status(error.status).json({ error: error.message });
@@ -108,7 +113,6 @@ export const ExpenseReportController = {
       if (existingSigning?.status === 'completed') {
         return res.status(409).json({ error: 'Cette note de frais est déjà entièrement signée.' });
       }
-
       const body = req.body || {};
       const updated = await ExpenseReportModel.updateSigningContacts(report.id, {
         employee_email: body.employee_email,
@@ -142,6 +146,14 @@ export const ExpenseReportController = {
         sendSms: Boolean(updated.employee_phone || updated.manager_phone),
         sendEmail: false
       });
+
+      // Un renvoi crée une nouvelle soumission : on archive l'ancienne pour
+      // couper ses jobs SMS/email en attente et éviter les relances en boucle.
+      if (existingSigning?.docuseal_submission_id) {
+        await archiveSubmission(existingSigning.docuseal_submission_id).catch((error) => {
+          console.warn('Impossible d’archiver l’ancienne demande de signature :', error.message);
+        });
+      }
 
       const signing = await SigningModel.upsertSent({
         source_type: 'expense_report',
