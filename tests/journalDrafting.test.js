@@ -44,7 +44,20 @@ const validDraft = {
       lines: [
         { account_code: '606', debit: 100000, credit: 0, label: 'Fournitures' },
         { account_code: '531', debit: 0, credit: 100000, label: 'Règlement espèces' }
-      ]
+      ],
+      transaction_history: {
+        required: true,
+        impact: 'cash',
+        reason: 'Paiement réel en espèces.',
+        type: 'dépense',
+        category: 'Fournitures',
+        description: 'Achat de fournitures de bureau',
+        amount: 100000,
+        tax_amount: 0,
+        total_amount: 100000,
+        payment_method: 'cash',
+        cash_account_code: '531'
+      }
     }
   ],
   rationale: 'Achat de fournitures réglé en caisse.'
@@ -69,6 +82,11 @@ test('rédaction IA : une ou plusieurs écritures valides et modifiables', async
   assert.ok(draft.entries[0].lines.every((line) => line.account_id));
   assert.equal(draft.entries[0].totals.debit, 100000);
   assert.equal(draft.entries[0].totals.credit, 100000);
+  assert.equal(draft.entries[0].history.required, true);
+  assert.equal(draft.entries[0].history.impact, 'cash');
+  assert.equal(draft.entries[0].history.transaction.type, 'dépense');
+  assert.equal(draft.entries[0].history.transaction.total_amount, 100000);
+  assert.equal(draft.entries[0].history.transaction.payment_method, 'cash');
   assert.equal(draft.model, process.env.DEEPSEEK_MODEL || 'deepseek-chat');
 
   mockDeepSeek({
@@ -95,6 +113,62 @@ test('rédaction IA : une ou plusieurs écritures valides et modifiables', async
 
   assert.equal(modified.entries[0].journal_code, 'ACH');
   assert.equal(modified.entries[0].lines[0].account_code, '604');
+
+  setDeepSeekTransport(null);
+  delete process.env.DEEPSEEK_API_KEY;
+});
+
+test('rédaction IA : distingue les écritures sans flux de trésorerie', async () => {
+  mockDeepSeek({
+    entries: [
+      {
+        journal_code: 'VTE',
+        entry_date: '2026-11-29',
+        label: 'Facture client n° F-001',
+        lines: [
+          { account_code: '411', debit: 120000, credit: 0 },
+          { account_code: '706', debit: 0, credit: 100000 },
+          { account_code: '4457', debit: 0, credit: 20000 }
+        ]
+      }
+    ]
+  });
+
+  const invoice = await draftJournalEntries({
+    description: 'Facture client 120000 Ar TTC, TVA 20 %',
+    date: '2026-11-29'
+  });
+  // Aucune ligne de trésorerie : pas de transaction d'historique.
+  assert.equal(invoice.entries[0].history.required, false);
+  assert.equal(invoice.entries[0].history.impact, 'none');
+  assert.equal(invoice.entries[0].history.transaction, null);
+
+  mockDeepSeek({
+    entries: [
+      {
+        journal_code: 'OD',
+        entry_date: '2026-11-29',
+        label: 'Dotation aux amortissements',
+        lines: [
+          { account_code: '681', debit: 50000, credit: 0 },
+          { account_code: '281', debit: 0, credit: 50000 }
+        ],
+        transaction_history: {
+          required: false,
+          impact: 'result',
+          reason: 'Charge calculée sans mouvement de trésorerie.'
+        }
+      }
+    ]
+  });
+
+  const depreciation = await draftJournalEntries({
+    description: 'Dotation aux amortissements de 50000 Ar',
+    date: '2026-11-29'
+  });
+  assert.equal(depreciation.entries[0].history.required, false);
+  assert.equal(depreciation.entries[0].history.impact, 'result');
+  assert.match(depreciation.entries[0].history.reason, /trésorerie/);
 
   setDeepSeekTransport(null);
   delete process.env.DEEPSEEK_API_KEY;

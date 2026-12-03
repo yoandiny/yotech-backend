@@ -3,6 +3,7 @@ import { AccountingError } from '../services/accountingEngine.js';
 import { accountingAiStatus, previewPostingSuggestion } from '../services/accountSuggestion.js';
 import { draftJournalEntries } from '../services/journalDrafting.js';
 import { migrateToCompany } from '../services/companyMigration.js';
+import { archiveEntryHistory, syncEntryHistory } from '../services/accountingHistory.js';
 
 const handle = (fn) => async (req, res) => {
   try {
@@ -50,8 +51,24 @@ export const AccountingController = {
     return entry;
   }),
   saveDraft: handle((req) => AccountingModel.saveDraft({ ...req.body, id: req.body.id || req.params.id }, actorId(req))),
-  postEntry: handle((req) => AccountingModel.postEntry(req.params.id, actorId(req))),
-  reverseEntry: handle((req) => AccountingModel.reverseEntry(req.params.id, actorId(req), req.body || {})),
+  postEntry: handle(async (req) => {
+    const entry = await AccountingModel.postEntry(req.params.id, actorId(req));
+    const synced = await syncEntryHistory(entry, { actorId: actorId(req) });
+    return { ...synced.entry, history_transaction: synced.transaction, history_error: synced.history_error || null };
+  }),
+  recordEntryHistory: handle(async (req) => {
+    const entry = await AccountingModel.getEntry(req.params.id);
+    if (!entry) throw new AccountingError('Écriture introuvable.', 404);
+    const synced = await syncEntryHistory(entry, { actorId: actorId(req) });
+    if (synced.history_failed) throw new AccountingError(synced.history_error, 422);
+    return { ...synced.entry, history_transaction: synced.transaction };
+  }),
+  reverseEntry: handle(async (req) => {
+    const original = await AccountingModel.getEntry(req.params.id);
+    const reversal = await AccountingModel.reverseEntry(req.params.id, actorId(req), req.body || {});
+    if (original) await archiveEntryHistory(original);
+    return reversal;
+  }),
   deleteDraft: handle(async (req) => {
     await AccountingModel.deleteDraft(req.params.id);
     return { ok: true };

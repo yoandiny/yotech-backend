@@ -37,6 +37,46 @@ const asUserId = (value) => {
   return null;
 };
 
+const HISTORY_IMPACTS = ['none', 'cash', 'balance', 'result'];
+
+// Accepte la décision sous forme imbriquée (assistant IA) ou à plat (relecture
+// d'une écriture existante par le formulaire), et retombe sur l'état stocké
+// quand aucun choix n'est fourni.
+const resolveHistory = (data = {}, existing = null) => {
+  const nested = data.history && typeof data.history === 'object' ? data.history : null;
+  const provided = nested
+    || data.history_required !== undefined
+    || data.history_impact !== undefined
+    || data.history_reason !== undefined
+    || data.history_payload !== undefined;
+
+  if (!provided && existing) {
+    return {
+      required: Boolean(existing.history_required),
+      impact: existing.history_impact || (existing.history_required ? 'cash' : 'none'),
+      reason: existing.history_reason || null,
+      transaction: existing.history_payload && typeof existing.history_payload === 'object'
+        ? existing.history_payload
+        : null,
+      unchanged: true
+    };
+  }
+
+  const required = nested ? Boolean(nested.required) : Boolean(data.history_required);
+  const rawImpact = String((nested?.impact ?? data.history_impact) || '').trim();
+  const transaction = (nested && nested.transaction && typeof nested.transaction === 'object')
+    ? nested.transaction
+    : (data.history_payload && typeof data.history_payload === 'object' ? data.history_payload : null);
+
+  return {
+    required,
+    impact: HISTORY_IMPACTS.includes(rawImpact) ? rawImpact : (required ? 'cash' : 'none'),
+    reason: String((nested?.reason ?? data.history_reason) || '').slice(0, 1000) || null,
+    transaction,
+    unchanged: false
+  };
+};
+
 export const ensureAccountingSchema = async () => {
   if (accountingReady) return;
 
@@ -196,6 +236,16 @@ export const ensureAccountingSchema = async () => {
     WHERE source_type IS NOT NULL AND source_id IS NOT NULL AND status IN ('posted', 'locked')
   `);
 
+  // Décision de l'IA comptable : l'écriture doit-elle aussi apparaître dans
+  // l'historique des transactions de la société (table finances) ?
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_required BOOLEAN DEFAULT FALSE`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_impact VARCHAR(20)`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_reason TEXT`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_payload JSONB`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_status VARCHAR(20) DEFAULT 'none'`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_transaction_id INTEGER`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_error TEXT`);
+
   await query(`
     CREATE TABLE IF NOT EXISTS accounting_entry_lines (
       id SERIAL PRIMARY KEY,
@@ -247,6 +297,8 @@ export const ensureAccountingSchema = async () => {
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_error TEXT`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS cash_account_id INTEGER`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_source VARCHAR(20)`);
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS accounting_rationale TEXT`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS archived BOOLEAN DEFAULT FALSE`);
   await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS external_source VARCHAR(40)`);
@@ -805,6 +857,7 @@ export const AccountingModel = {
       if (entryId) {
         const existing = (await client.query('SELECT * FROM accounting_entries WHERE id = $1', [entryId])).rows[0];
         assertEntryMutable(existing);
+        const history = resolveHistory(data, existing);
         await client.query(
           `UPDATE accounting_entries SET
             period_id=$1, journal_id=$2, entry_date=$3, reference=$4, label=$5,
@@ -815,16 +868,42 @@ export const AccountingModel = {
             data.source_type || null, asSourceId(data.source_id), data.source_reference || null, entryId
           ]
         );
+        if (!history.unchanged) {
+          const status = history.required
+            ? (existing.history_transaction_id ? 'created' : 'pending')
+            : 'none';
+          await client.query(
+            `UPDATE accounting_entries SET
+              history_required=$1, history_impact=$2, history_reason=$3,
+              history_payload=$4::jsonb, history_status=$5, history_error=NULL
+             WHERE id=$6`,
+            [
+              history.required,
+              history.impact,
+              history.reason,
+              history.transaction ? JSON.stringify(history.transaction) : null,
+              status,
+              entryId
+            ]
+          );
+        }
         await client.query('DELETE FROM accounting_entry_lines WHERE entry_id = $1', [entryId]);
       } else {
+        const history = resolveHistory(data, null);
         const inserted = await client.query(
           `INSERT INTO accounting_entries
-            (period_id, journal_id, entry_date, reference, label, status, source_type, source_id, source_reference, created_by)
-           VALUES ($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9)
+            (period_id, journal_id, entry_date, reference, label, status, source_type, source_id, source_reference, created_by,
+             history_required, history_impact, history_reason, history_payload, history_status)
+           VALUES ($1,$2,$3,$4,$5,'draft',$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14)
            RETURNING id`,
           [
             period.id, data.journal_id, data.entry_date, data.reference || null, data.label,
-            data.source_type || null, asSourceId(data.source_id), data.source_reference || null, asUserId(actorId)
+            data.source_type || null, asSourceId(data.source_id), data.source_reference || null, asUserId(actorId),
+            history.required,
+            history.impact,
+            history.reason,
+            history.transaction ? JSON.stringify(history.transaction) : null,
+            history.required ? 'pending' : 'none'
           ]
         );
         entryId = inserted.rows[0].id;

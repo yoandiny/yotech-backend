@@ -28,6 +28,7 @@ router.post('/entries', AccountingController.saveDraft);
 router.get('/entries/:id', AccountingController.getEntry);
 router.put('/entries/:id', AccountingController.saveDraft);
 router.post('/entries/:id/post', AccountingController.postEntry);
+router.post('/entries/:id/history', AccountingController.recordEntryHistory);
 router.post('/entries/:id/reverse', AccountingController.reverseEntry);
 router.delete('/entries/:id', AccountingController.deleteDraft);
 
