@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createMultiSignerSubmission,
+  createPdfSubmission,
   docusealConfig,
   normalizePhone,
   normalizeSignaturePositions,
@@ -19,6 +20,66 @@ test('normalise les zones de signature relatives', () => {
   assert.equal(layout.client.page, 2);
   assert.equal(layout.yotech.x, 12);
   assert.equal(layout.yotech.page, 2);
+});
+
+test('conserve les champs texte pré-positionnés (NIF, STAT, RCS, représentants)', () => {
+  const layout = normalizeSignaturePositions({
+    client: { x: 0.1, y: 0.8, w: 0.3, h: 0.07, page: 1 },
+    yotech: { x: 0.55, y: 0.8, w: 0.3, h: 0.07, page: 1 },
+    documentFields: [
+      { key: 'client_nif', role: 'client', x: 0.1, y: 0.2, w: 0.15, h: 0.02, page: 1 },
+      { key: 'yotech_representative_name', role: 'yotech', type: 'text', required: true, x: 0.55, y: 0.3, w: 0.2, h: 0.02, page: 1 }
+    ]
+  }, 1);
+  assert.equal(layout.documentFields.length, 2);
+  assert.equal(layout.documentFields[0].key, 'client_nif');
+  assert.equal(layout.documentFields[0].role, 'client');
+  assert.equal(layout.documentFields[1].role, 'yotech');
+  assert.equal(layout.documentFields[1].required, true);
+});
+
+test('ajoute les champs texte à la soumission DocuSeal', async () => {
+  const previousToken = process.env.DOCUSEAL_API_TOKEN;
+  const previousFetch = globalThis.fetch;
+  process.env.DOCUSEAL_API_TOKEN = 'test-token';
+  let captured = null;
+  globalThis.fetch = async (_url, options) => {
+    captured = JSON.parse(options.body);
+    return new Response(JSON.stringify([
+      { role: 'Client', email: 'client@test.mg', slug: 'c1', embed_src: 'ec', submission_id: 9 },
+      { role: 'YoTech', email: 'contact@yotech.mg', slug: 'y1', embed_src: 'ey', submission_id: 9 }
+    ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const result = await createPdfSubmission({
+      name: 'Contrat de partenariat',
+      pdfBase64: 'data:application/pdf;base64,QUJD',
+      client: { email: 'client@test.mg', name: 'Partenaire' },
+      yotechEmail: 'contact@yotech.mg',
+      positions: {
+        client: { x: 0.1, y: 0.8, w: 0.3, h: 0.07, page: 1 },
+        yotech: { x: 0.55, y: 0.8, w: 0.3, h: 0.07, page: 1 },
+        documentFields: [
+          { key: 'client_rcs', role: 'client', x: 0.2, y: 0.3, w: 0.2, h: 0.02, page: 1 },
+          { key: 'client_representative_name', role: 'client', required: true, x: 0.2, y: 0.35, w: 0.2, h: 0.02, page: 1 }
+        ]
+      },
+      page: 1
+    });
+    const fields = captured.documents[0].fields;
+    assert.equal(fields.length, 4);
+    const rcs = fields.find((field) => field.name === 'client_rcs');
+    assert.equal(rcs.type, 'text');
+    assert.equal(rcs.role, 'Client');
+    assert.equal(rcs.areas[0].page, 1);
+    const representative = fields.find((field) => field.name === 'client_representative_name');
+    assert.equal(representative.required, true);
+    assert.equal(result.submissionId, 9);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousToken == null) delete process.env.DOCUSEAL_API_TOKEN;
+    else process.env.DOCUSEAL_API_TOKEN = previousToken;
+  }
 });
 
 test('prend l’e-mail de l’utilisateur ERP comme signataire YoTech', () => {

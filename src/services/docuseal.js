@@ -38,6 +38,29 @@ const clampArea = (area = {}, fallback) => {
   };
 };
 
+const normalizeDocumentFields = (fields = [], fallbackPage = 1) => {
+  if (!Array.isArray(fields)) return [];
+  const seen = new Set();
+  const result = [];
+  fields.forEach((item) => {
+    const key = String(item?.key || '').trim();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    const pageNumber = Math.max(1, Number(item?.page) || fallbackPage);
+    const area = clampArea(item, { x: 0.08, y: 0.08, w: 0.2, h: 0.02 });
+    result.push({
+      key,
+      role: String(item?.role || '') === 'yotech' ? 'yotech' : 'client',
+      type: ['text', 'date', 'number'].includes(item?.type) ? item.type : 'text',
+      required: item?.required === true,
+      label: String(item?.label || key).trim(),
+      ...area,
+      page: pageNumber
+    });
+  });
+  return result;
+};
+
 export const normalizeSignaturePositions = (positions = {}, page = 1) => {
   const fallbackPage = Math.max(1, Number(page) || 1);
   const clientPage = Math.max(1, Number(positions.client?.page) || fallbackPage);
@@ -47,7 +70,8 @@ export const normalizeSignaturePositions = (positions = {}, page = 1) => {
   return {
     page: fallbackPage,
     client: { ...client, page: clientPage },
-    yotech: { ...yotech, page: yotechPage }
+    yotech: { ...yotech, page: yotechPage },
+    documentFields: normalizeDocumentFields(positions.documentFields, fallbackPage)
   };
 };
 
@@ -158,6 +182,18 @@ export const createPdfSubmission = async ({
     ...(normalizePhone(yotechPhone) ? { phone: normalizePhone(yotechPhone) } : {})
   };
 
+  // Champs texte pré-positionnés dans le PDF : NIF, STAT, RCS, représentant…
+  // Ils sont remplis par la partie concernée directement dans DocuSeal, comme
+  // les zones de signature, et restent dans le PDF final.
+  const documentFields = (layout.documentFields || []).map((field) => ({
+    name: field.key,
+    type: field.type,
+    role: field.role === 'yotech' ? yotechRole : clientRole,
+    required: field.required,
+    title: field.label,
+    areas: [{ x: field.x, y: field.y, w: field.w, h: field.h, page: field.page }]
+  }));
+
   const submitters = await requestJson('/api/submissions/pdf', {
     method: 'POST',
     body: {
@@ -184,7 +220,8 @@ export const createPdfSubmission = async ({
             role: yotechRole,
             required: true,
             areas: [{ x: layout.yotech.x, y: layout.yotech.y, w: layout.yotech.w, h: layout.yotech.h, page: layout.yotech.page }]
-          }
+          },
+          ...documentFields
         ]
       }]
     }

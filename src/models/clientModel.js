@@ -344,7 +344,7 @@ export const ClientModel = {
         address: current.address || data.client_address || data.address || null,
         nif: current.nif || data.client_nif || data.nif || null,
         stat: current.stat || data.client_stat || data.stat || null,
-        rcs: current.rcs,
+        rcs: current.rcs || data.client_rcs || data.rcs || null,
         notes: current.notes,
         status: current.status
       };
@@ -360,6 +360,7 @@ export const ClientModel = {
       address: data.client_address || data.address,
       nif: data.client_nif || data.nif,
       stat: data.client_stat || data.stat,
+      rcs: data.client_rcs || data.rcs,
       notes: data.notes
     });
   }
