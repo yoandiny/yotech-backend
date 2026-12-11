@@ -61,7 +61,7 @@ export const suggestContractStructure = async ({ template_id, answers = {}, miss
       canevas: type.outline,
       reponses: answers,
       mission: mission || null,
-      prestataire: 'YoTech'
+      partie_yotech: 'YoTech'
     })
   });
   return parseContractStructure(content);
