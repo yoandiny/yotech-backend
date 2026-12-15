@@ -22,6 +22,7 @@ import {
   splitBalance,
   buildStatement
 } from '../services/accountingEngine.js';
+import { buildSig, buildCashFlow, buildNotes, balanceSnapshot } from '../services/financialStatements.js';
 
 let accountingReady = false;
 
@@ -1128,61 +1129,177 @@ export const AccountingModel = {
 
   statements: async ({ from, to, period_id } = {}) => {
     await ensureAccountingSchema();
-    const version = (await query('SELECT id FROM accounting_standard_versions WHERE is_active = TRUE ORDER BY id DESC LIMIT 1')).rows[0];
+
+    const version = (await query(
+      `SELECT v.id, v.code AS version_code, v.name AS version_name,
+              s.code AS standard_code, s.name AS standard_name
+       FROM accounting_standard_versions v
+       JOIN accounting_standards s ON s.id = v.standard_id
+       WHERE v.is_active = TRUE ORDER BY v.id DESC LIMIT 1`
+    )).rows[0];
+
     const structures = (await query(
       'SELECT * FROM accounting_report_structures WHERE version_id = $1 ORDER BY sort_order',
       [version.id]
     )).rows;
-    const clauses = [`e.status IN ('posted','locked')`];
-    const params = [];
-    if (!period_id) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
-    if (period_id) {
-      params.push(period_id);
-      clauses.push(`e.period_id = $${params.length}`);
-    }
-    if (from) {
-      params.push(from);
-      clauses.push(`e.entry_date >= $${params.length}`);
-    }
-    if (to) {
-      params.push(to);
-      clauses.push(`e.entry_date <= $${params.length}`);
-    }
-    const sums = await query(`
-      SELECT a.mapping_key, a.code, a.name,
-             COALESCE(SUM(l.debit),0)::numeric AS debit,
-             COALESCE(SUM(l.credit),0)::numeric AS credit
-      FROM accounting_entry_lines l
-      JOIN accounting_entries e ON e.id = l.entry_id
-      JOIN accounting_periods p ON p.id = e.period_id
-      JOIN accounting_accounts a ON a.id = l.account_id
-      WHERE ${clauses.join(' AND ')}
-      GROUP BY a.mapping_key, a.code, a.name
-    `, params);
-    const pnl = buildStatement(sums.rows, structures, 'pnl');
-    const income = pnl.filter((s) => s.code === 'INCOME').reduce((sum, s) => money(sum + s.total), 0);
-    const expense = pnl.filter((s) => s.code === 'EXPENSE').reduce((sum, s) => money(sum + s.total), 0);
-    const result = money(income - expense);
-    const balance = buildStatement(sums.rows, structures, 'balance');
-    const equity = balance.find((s) => s.code === 'EQUITY');
-    if (equity) {
-      equity.groups.push({ mapping_key: 'RESULT', label: 'Résultat de la période', amount: result, accounts: [] });
-      equity.total = money(equity.total + result);
-    }
-    const actifSections = balance.filter((s) => s.code === 'ASSET');
-    const passifSections = balance.filter((s) => s.code !== 'ASSET');
-    const assets = actifSections.reduce((sum, s) => money(sum + s.total), 0);
-    const liabilities = passifSections.reduce((sum, s) => money(sum + s.total), 0);
-    return {
-      pnl: { sections: pnl, income, expense, result },
-      balance: {
-        sections: balance,
-        actif: { label: 'Actif', sections: actifSections, total: assets },
-        passif: { label: 'Passif', sections: passifSections, total: liabilities },
-        assets,
-        liabilities,
-        difference: money(assets - liabilities)
+
+    const compute = async ({ from: rangeFrom, to: rangeTo, period_id: rangePeriodId }) => {
+      const clauses = [`e.status IN ('posted','locked')`];
+      const params = [];
+      if (!rangePeriodId) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
+      if (rangePeriodId) {
+        params.push(rangePeriodId);
+        clauses.push(`e.period_id = $${params.length}`);
       }
+      if (rangeFrom) {
+        params.push(rangeFrom);
+        clauses.push(`e.entry_date >= $${params.length}`);
+      }
+      if (rangeTo) {
+        params.push(rangeTo);
+        clauses.push(`e.entry_date <= $${params.length}`);
+      }
+      const sums = await query(`
+        SELECT a.mapping_key, a.code, a.name,
+               COALESCE(SUM(l.debit),0)::numeric AS debit,
+               COALESCE(SUM(l.credit),0)::numeric AS credit
+        FROM accounting_entry_lines l
+        JOIN accounting_entries e ON e.id = l.entry_id
+        JOIN accounting_periods p ON p.id = e.period_id
+        JOIN accounting_accounts a ON a.id = l.account_id
+        WHERE ${clauses.join(' AND ')}
+        GROUP BY a.mapping_key, a.code, a.name
+      `, params);
+      const pnl = buildStatement(sums.rows, structures, 'pnl');
+      const income = pnl.filter((s) => s.code === 'INCOME').reduce((sum, s) => money(sum + s.total), 0);
+      const expense = pnl.filter((s) => s.code === 'EXPENSE').reduce((sum, s) => money(sum + s.total), 0);
+      const result = money(income - expense);
+      const balance = buildStatement(sums.rows, structures, 'balance');
+      const equity = balance.find((s) => s.code === 'EQUITY');
+      if (equity) {
+        equity.groups.push({ mapping_key: 'RESULT', label: 'Résultat de la période', amount: result, accounts: [] });
+        equity.total = money(equity.total + result);
+      }
+      const actifSections = balance.filter((s) => s.code === 'ASSET');
+      const passifSections = balance.filter((s) => s.code !== 'ASSET');
+      const assets = actifSections.reduce((sum, s) => money(sum + s.total), 0);
+      const liabilities = passifSections.reduce((sum, s) => money(sum + s.total), 0);
+      return {
+        sums: sums.rows,
+        pnl: { sections: pnl, income, expense, result },
+        balance: {
+          sections: balance,
+          actif: { label: 'Actif', sections: actifSections, total: assets },
+          passif: { label: 'Passif', sections: passifSections, total: liabilities },
+          assets,
+          liabilities,
+          difference: money(assets - liabilities)
+        }
+      };
+    };
+
+    const current = await compute({ from, to, period_id });
+
+    // Bornes de l'exercice + exercice de comparaison (N-1)
+    const dayBefore = (value) => {
+      const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
+      date.setDate(date.getDate() - 1);
+      return date.toISOString().slice(0, 10);
+    };
+    const shiftYear = (value, years) => {
+      const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
+      date.setFullYear(date.getFullYear() + years);
+      return date.toISOString().slice(0, 10);
+    };
+
+    let scopeFrom = from || null;
+    let scopeTo = to || null;
+    let previousScope = null;
+
+    if (period_id) {
+      const period = (await query('SELECT * FROM accounting_periods WHERE id = $1', [period_id])).rows[0];
+      scopeFrom = period?.start_date || scopeFrom;
+      scopeTo = period?.end_date || scopeTo;
+      const previousPeriod = (await query(
+        `SELECT * FROM accounting_periods
+         WHERE COALESCE(is_legacy, FALSE) = FALSE
+           AND start_date < $1
+         ORDER BY start_date DESC LIMIT 1`,
+        [scopeFrom]
+      )).rows[0];
+      if (previousPeriod) {
+        previousScope = { period_id: previousPeriod.id, from: previousPeriod.start_date, to: previousPeriod.end_date };
+      }
+    } else if (scopeFrom && scopeTo) {
+      previousScope = { from: shiftYear(scopeFrom, -1), to: shiftYear(scopeTo, -1) };
+    }
+
+    const previous = previousScope ? await compute(previousScope) : null;
+
+    const period = {
+      from: scopeFrom ? String(scopeFrom).slice(0, 10) : null,
+      to: scopeTo ? String(scopeTo).slice(0, 10) : null,
+      previous: previousScope
+        ? {
+            from: previousScope.from ? String(previousScope.from).slice(0, 10) : null,
+            to: previousScope.to ? String(previousScope.to).slice(0, 10) : null
+          }
+        : null
+    };
+
+    const sig = buildSig(current.sums, previous ? previous.sums : null);
+
+    const dotationsNettes = money(
+      current.sums
+        .filter((row) => String(row.code || '').startsWith('681'))
+        .reduce((sum, row) => sum + Number(row.debit || 0) - Number(row.credit || 0), 0)
+      - current.sums
+        .filter((row) => String(row.code || '').startsWith('78'))
+        .reduce((sum, row) => sum + Number(row.credit || 0) - Number(row.debit || 0), 0)
+    );
+
+    let tafire = null;
+    let notes = null;
+    if (scopeFrom && scopeTo) {
+      const closingRows = await balanceSnapshot(scopeTo);
+      const openingRows = await balanceSnapshot(dayBefore(scopeFrom));
+      if (closingRows && openingRows) {
+        tafire = buildCashFlow({
+          openingRows,
+          closingRows,
+          result: current.pnl.result,
+          dotationsNettes
+        });
+        notes = buildNotes({
+          closingRows,
+          openingRows,
+          result: current.pnl.result
+        });
+      }
+    }
+
+    return {
+      standard: {
+        code: version.standard_code,
+        name: version.standard_name,
+        version: version.version_code,
+        versionName: version.version_name
+      },
+      period,
+      documents: [
+        'Bilan',
+        'Compte de résultat',
+        'Tableau des flux de trésorerie (TAFIRE)',
+        'Notes annexes'
+      ],
+      pnl: { ...current.pnl, previous: previous ? previous.pnl : null },
+      balance: {
+        ...current.balance,
+        previous: previous ? previous.balance : null
+      },
+      sig,
+      tafire,
+      notes
     };
   },
 
