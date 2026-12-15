@@ -1201,25 +1201,39 @@ export const AccountingModel = {
     const current = await compute({ from, to, period_id });
 
     // Bornes de l'exercice + exercice de comparaison (N-1)
+    // pg renvoie les DATE en objets Date : on normalise toujours en 'YYYY-MM-DD'.
+    const toIsoDate = (value) => {
+      if (!value) return null;
+      if (value instanceof Date) return value.toISOString().slice(0, 10);
+      const text = String(value).trim();
+      const match = text.match(/^\d{4}-\d{2}-\d{2}/);
+      if (match) return match[0];
+      const parsed = new Date(text);
+      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString().slice(0, 10);
+    };
     const dayBefore = (value) => {
-      const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
-      date.setDate(date.getDate() - 1);
+      const iso = toIsoDate(value);
+      if (!iso) return null;
+      const date = new Date(`${iso}T12:00:00Z`);
+      date.setUTCDate(date.getUTCDate() - 1);
       return date.toISOString().slice(0, 10);
     };
     const shiftYear = (value, years) => {
-      const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
-      date.setFullYear(date.getFullYear() + years);
+      const iso = toIsoDate(value);
+      if (!iso) return null;
+      const date = new Date(`${iso}T12:00:00Z`);
+      date.setUTCFullYear(date.getUTCFullYear() + years);
       return date.toISOString().slice(0, 10);
     };
 
-    let scopeFrom = from || null;
-    let scopeTo = to || null;
+    let scopeFrom = toIsoDate(from);
+    let scopeTo = toIsoDate(to);
     let previousScope = null;
 
     if (period_id) {
       const period = (await query('SELECT * FROM accounting_periods WHERE id = $1', [period_id])).rows[0];
-      scopeFrom = period?.start_date || scopeFrom;
-      scopeTo = period?.end_date || scopeTo;
+      scopeFrom = toIsoDate(period?.start_date) || scopeFrom;
+      scopeTo = toIsoDate(period?.end_date) || scopeTo;
       const previousPeriod = (await query(
         `SELECT * FROM accounting_periods
          WHERE COALESCE(is_legacy, FALSE) = FALSE
@@ -1228,7 +1242,11 @@ export const AccountingModel = {
         [scopeFrom]
       )).rows[0];
       if (previousPeriod) {
-        previousScope = { period_id: previousPeriod.id, from: previousPeriod.start_date, to: previousPeriod.end_date };
+        previousScope = {
+          period_id: previousPeriod.id,
+          from: toIsoDate(previousPeriod.start_date),
+          to: toIsoDate(previousPeriod.end_date)
+        };
       }
     } else if (scopeFrom && scopeTo) {
       previousScope = { from: shiftYear(scopeFrom, -1), to: shiftYear(scopeTo, -1) };
@@ -1237,13 +1255,10 @@ export const AccountingModel = {
     const previous = previousScope ? await compute(previousScope) : null;
 
     const period = {
-      from: scopeFrom ? String(scopeFrom).slice(0, 10) : null,
-      to: scopeTo ? String(scopeTo).slice(0, 10) : null,
+      from: toIsoDate(scopeFrom),
+      to: toIsoDate(scopeTo),
       previous: previousScope
-        ? {
-            from: previousScope.from ? String(previousScope.from).slice(0, 10) : null,
-            to: previousScope.to ? String(previousScope.to).slice(0, 10) : null
-          }
+        ? { from: toIsoDate(previousScope.from), to: toIsoDate(previousScope.to) }
         : null
     };
 
@@ -1260,8 +1275,8 @@ export const AccountingModel = {
 
     let tafire = null;
     let notes = null;
-    if (scopeFrom && scopeTo) {
-      const closingRows = await balanceSnapshot(scopeTo);
+    if (toIsoDate(scopeFrom) && toIsoDate(scopeTo)) {
+      const closingRows = await balanceSnapshot(toIsoDate(scopeTo));
       const openingRows = await balanceSnapshot(dayBefore(scopeFrom));
       if (closingRows && openingRows) {
         tafire = buildCashFlow({

@@ -1,4 +1,3 @@
-import { query } from '../config/db.js';
 import { money } from './accountingEngine.js';
 
 /**
@@ -125,6 +124,7 @@ export const buildSig = (rows = [], previousRows = null) => {
 /** Cumul des soldes par mapping_key jusqu’à une date (bornes incluses). */
 export const balanceSnapshot = async (date) => {
   if (!date) return null;
+  const { query } = await import('../config/db.js');
   const { rows } = await query(
     `
     SELECT a.mapping_key, a.code, a.name,
