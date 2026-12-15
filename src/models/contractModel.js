@@ -238,7 +238,7 @@ export const ContractModel = {
         client_email, client_phone, start_date, end_date,
         amount, tax_rate, tax_amount, total_amount, currency, category, answers, articles, mission_id
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31::jsonb,$32::jsonb,$33
       ) RETURNING *`,
       [
         contractNumber,
@@ -271,8 +271,8 @@ export const ContractModel = {
         payload.total_amount,
         payload.currency,
         payload.category,
-        payload.answers,
-        payload.articles || [],
+        JSON.stringify(payload.answers || {}),
+        JSON.stringify(payload.articles || []),
         payload.mission_id
       ]
     );
@@ -329,8 +329,8 @@ export const ContractModel = {
         total_amount = $28,
         currency = $29,
         category = $30,
-        answers = $31,
-        articles = $32,
+        answers = $31::jsonb,
+        articles = $32::jsonb,
         mission_id = $33,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = $1
@@ -366,8 +366,8 @@ export const ContractModel = {
         payload.total_amount,
         payload.currency,
         payload.category,
-        payload.answers,
-        payload.articles || [],
+        JSON.stringify(payload.answers || {}),
+        JSON.stringify(payload.articles || []),
         payload.mission_id
       ]
     );
