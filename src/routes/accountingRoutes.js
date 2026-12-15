@@ -36,6 +36,7 @@ router.get('/reports/journal', AccountingController.journalBook);
 router.get('/reports/ledger', AccountingController.ledger);
 router.get('/reports/trial-balance', AccountingController.trialBalance);
 router.get('/reports/statements', AccountingController.statements);
+router.get('/reports/statements/export', AccountingController.statementsExport);
 router.get('/reports/auxiliary', AccountingController.auxiliary);
 router.get('/reports/treasury', AccountingController.treasury);
 

@@ -4,6 +4,7 @@ import { accountingAiStatus, previewPostingSuggestion } from '../services/accoun
 import { draftJournalEntries } from '../services/journalDrafting.js';
 import { migrateToCompany } from '../services/companyMigration.js';
 import { archiveEntryHistory, syncEntryHistory } from '../services/accountingHistory.js';
+import { buildStatementsWorkbook } from '../services/statementsWorkbook.js';
 
 const handle = (fn) => async (req, res) => {
   try {
@@ -78,6 +79,30 @@ export const AccountingController = {
   ledger: handle((req) => AccountingModel.ledger(req.query)),
   trialBalance: handle((req) => AccountingModel.trialBalance(req.query)),
   statements: handle((req) => AccountingModel.statements(req.query)),
+  statementsExport: async (req, res) => {
+    try {
+      const statements = await AccountingModel.statements(req.query);
+      const buffer = buildStatementsWorkbook(statements);
+      const from = statements?.period?.from || 'debut';
+      const to = statements?.period?.to || 'fin';
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="etats-financiers-${from}_${to}.xlsx"`
+      );
+      res.setHeader('Content-Length', buffer.length);
+      res.send(buffer);
+    } catch (error) {
+      if (error instanceof AccountingError || error.status) {
+        return res.status(error.status || 400).json({ error: error.message });
+      }
+      console.error('Statements export error:', error);
+      res.status(500).json({ error: 'Internal Server Error' });
+    }
+  },
   auxiliary: handle((req) => AccountingModel.auxiliaryBalance(req.query)),
   treasury: handle((req) => AccountingModel.treasury(req.query)),
   listPostingRules: handle(() => AccountingModel.listPostingRules()),
