@@ -130,7 +130,13 @@ export const buildStatement = (rows, structures, reportType) => {
         const amount = item.section_code === 'ASSET' || item.section_code === 'EXPENSE'
           ? round2(Number(row.debit || 0) - Number(row.credit || 0))
           : round2(Number(row.credit || 0) - Number(row.debit || 0));
-        return { code: row.code, name: row.name, amount };
+        return {
+          code: row.code,
+          name: row.name,
+          amount,
+          debit: round2(Number(row.debit || 0)),
+          credit: round2(Number(row.credit || 0))
+        };
       })
       .filter((row) => row.amount !== 0)
       .sort((a, b) => String(a.code).localeCompare(String(b.code), 'fr', { numeric: true }));
