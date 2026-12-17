@@ -43,6 +43,7 @@ export const AccountingController = {
   upsertCashAccount: handle((req) => AccountingModel.upsertCashAccount(req.body)),
 
   listEntries: handle((req) => AccountingModel.listEntries(req.query)),
+  listEntryLines: handle((req) => AccountingModel.listEntryLines(req.query)),
   getEntry: handle(async (req) => {
     const entry = await AccountingModel.getEntry(req.params.id);
     if (!entry) {

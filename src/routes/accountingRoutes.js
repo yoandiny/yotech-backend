@@ -24,6 +24,7 @@ router.get('/cash-accounts', AccountingController.listCashAccounts);
 router.post('/cash-accounts', AccountingController.upsertCashAccount);
 
 router.get('/entries', AccountingController.listEntries);
+router.get('/entries/lines', AccountingController.listEntryLines);
 router.post('/entries', AccountingController.saveDraft);
 router.get('/entries/:id', AccountingController.getEntry);
 router.put('/entries/:id', AccountingController.saveDraft);

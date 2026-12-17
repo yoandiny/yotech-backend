@@ -826,6 +826,41 @@ export const AccountingModel = {
     return result.rows;
   },
 
+  listEntryLines: async ({ journal_id, period_id, status, search, from, to } = {}) => {
+    await ensureAccountingSchema();
+    const clauses = ['1=1'];
+    const params = [];
+    const add = (sql, value) => {
+      params.push(value);
+      clauses.push(sql.replace('?', `$${params.length}`));
+    };
+    if (journal_id) add('e.journal_id = ?', journal_id);
+    if (period_id) add('e.period_id = ?', period_id);
+    if (status) add('e.status = ?', status);
+    if (from) add('e.entry_date >= ?', from);
+    if (to) add('e.entry_date <= ?', to);
+    if (search) {
+      params.push(`%${search}%`);
+      clauses.push(`(e.entry_number ILIKE $${params.length} OR e.reference ILIKE $${params.length} OR e.label ILIKE $${params.length})`);
+    }
+    if (!period_id) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
+    const result = await query(`
+      SELECT e.entry_date, e.entry_number, e.reference, e.label AS entry_label, e.status,
+             j.code AS journal_code,
+             a.code AS account_code, a.name AS account_name,
+             COALESCE(NULLIF(l.label, ''), e.label) AS line_label,
+             l.debit, l.credit
+      FROM accounting_entries e
+      JOIN accounting_journals j ON j.id = e.journal_id
+      JOIN accounting_periods p ON p.id = e.period_id
+      JOIN accounting_entry_lines l ON l.entry_id = e.id
+      JOIN accounting_accounts a ON a.id = l.account_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY e.entry_date, e.id, l.line_no
+    `, params);
+    return result.rows;
+  },
+
   getEntry: async (id) => {
     await ensureAccountingSchema();
     const result = await query(`
