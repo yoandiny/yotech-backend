@@ -20,7 +20,8 @@ import {
   validateLines,
   progressiveBalance,
   splitBalance,
-  buildStatement
+  buildStatement,
+  reclassifyBalanceRows
 } from '../services/accountingEngine.js';
 import { buildSig, buildCashFlow, buildNotes, balanceSnapshot } from '../services/financialStatements.js';
 
@@ -244,7 +245,20 @@ export const ensureAccountingSchema = async () => {
   await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_reason TEXT`);
   await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_payload JSONB`);
   await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_status VARCHAR(20) DEFAULT 'none'`);
-  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_transaction_id INTEGER`);
+  await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_transaction_id VARCHAR(64)`);
+  // `finances.id` est un UUID (varchar) dans certaines bases : l'identifiant de
+  // la transaction d'historique doit être stocké en texte, pas en entier.
+  const historyTransactionColumn = await query(
+    `SELECT data_type FROM information_schema.columns
+     WHERE table_name = 'accounting_entries' AND column_name = 'history_transaction_id'`
+  );
+  if (historyTransactionColumn.rows[0]?.data_type === 'integer') {
+    await query(
+      `ALTER TABLE accounting_entries
+       ALTER COLUMN history_transaction_id TYPE VARCHAR(64)
+       USING history_transaction_id::text`
+    );
+  }
   await query(`ALTER TABLE accounting_entries ADD COLUMN IF NOT EXISTS history_error TEXT`);
 
   await query(`
@@ -435,19 +449,25 @@ const seedReferential = async () => {
 
   const { byCode, migrating } = await syncChartOfAccounts(versionId);
 
-  const existingReports = await query('SELECT COUNT(*)::int AS n FROM accounting_report_structures WHERE version_id = $1', [versionId]);
-  if (existingReports.rows[0].n === 0) {
-    for (const row of REPORT_STRUCTURES) {
+  // Synchronise les structures d'états : met à jour les rubriques existantes
+  // et ajoute les nouveaux groupes (ex. EXPENSE_TAX pour l'impôt sur les sociétés).
+  const existingStructures = await query(
+    'SELECT id, report_type, mapping_key FROM accounting_report_structures WHERE version_id = $1',
+    [versionId]
+  );
+  const structureByKey = new Map(
+    existingStructures.rows.map((row) => [`${row.report_type}:${row.mapping_key}`, row.id])
+  );
+  for (const row of REPORT_STRUCTURES) {
+    const structureId = structureByKey.get(`${row.report_type}:${row.mapping_key}`);
+    if (structureId) {
       await query(
-        `INSERT INTO accounting_report_structures
-          (version_id, report_type, section_code, section_label, mapping_key, group_label, sort_order)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [versionId, row.report_type, row.section_code, row.section_label, row.mapping_key, row.group_label, row.sort_order]
+        `UPDATE accounting_report_structures
+         SET section_code = $1, section_label = $2, group_label = $3, sort_order = $4
+         WHERE id = $5`,
+        [row.section_code, row.section_label, row.group_label, row.sort_order, structureId]
       );
-    }
-  } else if (migrating) {
-    await query(`DELETE FROM accounting_report_structures WHERE version_id = $1`, [versionId]);
-    for (const row of REPORT_STRUCTURES) {
+    } else {
       await query(
         `INSERT INTO accounting_report_structures
           (version_id, report_type, section_code, section_label, mapping_key, group_label, sort_order)
@@ -1209,7 +1229,8 @@ export const AccountingModel = {
       const income = pnl.filter((s) => s.code === 'INCOME').reduce((sum, s) => money(sum + s.total), 0);
       const expense = pnl.filter((s) => s.code === 'EXPENSE').reduce((sum, s) => money(sum + s.total), 0);
       const result = money(income - expense);
-      const balance = buildStatement(sums.rows, structures, 'balance');
+      const balanceRows = reclassifyBalanceRows(sums.rows, structures);
+      const balance = buildStatement(balanceRows, structures, 'balance');
       const equity = balance.find((s) => s.code === 'EQUITY');
       if (equity) {
         equity.groups.push({ mapping_key: 'RESULT', label: 'Résultat de la période', amount: result, accounts: [] });

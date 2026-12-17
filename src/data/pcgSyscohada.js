@@ -30,7 +30,8 @@ export const REPORT_STRUCTURES = [
   { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_OPERATING', sort_order: 40, group_label: 'Charges d’exploitation' },
   { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_PERSONNEL', sort_order: 50, group_label: 'Charges de personnel' },
   { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_FINANCIAL', sort_order: 60, group_label: 'Charges financières' },
-  { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_EXTRA', sort_order: 70, group_label: 'Charges exceptionnelles' }
+  { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_EXTRA', sort_order: 70, group_label: 'Charges exceptionnelles' },
+  { report_type: 'pnl', section_code: 'EXPENSE', section_label: 'Charges', mapping_key: 'EXPENSE_TAX', sort_order: 80, group_label: 'Impôts sur les bénéfices' }
 ];
 
 const acc = (code, name, mapping_key, extras = {}) => ({
@@ -179,8 +180,8 @@ export const PCG_ACCOUNTS = [
   acc('67', 'Charges exceptionnelles', 'EXPENSE_EXTRA', { parent_code: '6' }),
   acc('68', 'Dotations aux amortissements, dépréciations et provisions', 'EXPENSE_OPERATING', { parent_code: '6', is_postable: false }),
   acc('681', 'Dotations aux amortissements et provisions — exploitation', 'EXPENSE_OPERATING', { parent_code: '68' }),
-  acc('69', 'Participation, impôts sur les bénéfices et assimilés', 'EXPENSE_EXTRA', { parent_code: '6', is_postable: false }),
-  acc('695', 'Impôts sur les bénéfices', 'EXPENSE_EXTRA', { parent_code: '69' }),
+  acc('69', 'Participation, impôts sur les bénéfices et assimilés', 'EXPENSE_TAX', { parent_code: '6', is_postable: false }),
+  acc('695', 'Impôts sur les bénéfices', 'EXPENSE_TAX', { parent_code: '69' }),
 
   acc('7', 'Comptes de produits', 'INCOME_OPERATING', { is_postable: false }),
   acc('70', 'Ventes de produits fabriqués, prestations de services, marchandises', 'INCOME_OPERATING', { parent_code: '7', is_postable: false }),

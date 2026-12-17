@@ -77,6 +77,7 @@ test('écriture de trésorerie : transaction d’historique créée une seule fo
   assert.equal(synced.transaction.accounting_source, 'accounting-entry');
   assert.equal(synced.transaction.auto_post, false);
   assert.equal(synced.entry.history_status, 'created');
+  assert.equal(String(synced.entry.history_transaction_id), String(synced.transaction.id));
 
   // Idempotence : un second passage ne duplique pas la transaction.
   const again = await accountingHistory.syncEntryHistory(posted, { actorId: null });
@@ -91,6 +92,14 @@ test('écriture de trésorerie : transaction d’historique créée une seule fo
   const archived = await accountingHistory.archiveEntryHistory(posted);
   assert.equal(archived.archived, true);
   assert.equal(archived.accounting_status, 'reversed');
+});
+
+test('l’identifiant de transaction est stocké en texte (compatible UUID)', async () => {
+  const column = await pool.query(
+    `SELECT data_type FROM information_schema.columns
+     WHERE table_name = 'accounting_entries' AND column_name = 'history_transaction_id'`
+  );
+  assert.equal(column.rows[0]?.data_type, 'character varying');
 });
 
 test('écriture sans flux de trésorerie : aucune transaction d’historique', async () => {
