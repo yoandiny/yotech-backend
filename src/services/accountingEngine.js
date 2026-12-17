@@ -102,6 +102,30 @@ export const splitBalance = (debit, credit) => {
   };
 };
 
+/**
+ * Bilan : les comptes de dettes dont le solde est débiteur (ex. acompte
+ * d'impôt sur les bénéfices porté au 444) sont des créances. On les rattache
+ * au premier groupe d'actif (idéalement ASSET_RECEIVABLE) pour qu'ils ne
+ * viennent pas en déduction des dettes. Les comptes de capitaux propres et
+ * les comptes d'actif ne sont pas touchés.
+ */
+export const reclassifyBalanceRows = (rows, structures = []) => {
+  const balanceLayout = structures.filter((item) => item.report_type === 'balance');
+  const sectionByMapping = new Map(balanceLayout.map((item) => [item.mapping_key, item.section_code]));
+  const assetMapping = (balanceLayout.find((item) => item.section_code === 'ASSET' && item.mapping_key === 'ASSET_RECEIVABLE')
+    || balanceLayout.find((item) => item.section_code === 'ASSET'))?.mapping_key;
+  if (!assetMapping) return rows;
+  return (rows || []).map((row) => {
+    const section = sectionByMapping.get(row.mapping_key);
+    const debit = Number(row.debit || 0);
+    const credit = Number(row.credit || 0);
+    if (section && section !== 'ASSET' && section !== 'EQUITY' && debit > credit) {
+      return { ...row, mapping_key: assetMapping };
+    }
+    return row;
+  });
+};
+
 export const buildStatement = (rows, structures, reportType) => {
   const layout = structures.filter((item) => item.report_type === reportType);
   const byKey = new Map();

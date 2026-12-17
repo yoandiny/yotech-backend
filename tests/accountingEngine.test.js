@@ -7,6 +7,7 @@ import {
   reversedLines,
   splitBalance,
   buildStatement,
+  reclassifyBalanceRows,
   assertPeriodWritable
 } from '../src/services/accountingEngine.js';
 
@@ -90,4 +91,28 @@ test('le bilan sépare actif et passif et rattache les comptes', () => {
   assert.equal(actif.total, 1300);
   assert.equal(actif.groups[0].accounts[0].code, '512');
   assert.equal(passif.reduce((sum, s) => sum + s.total, 0), 1300);
+});
+
+test('le bilan reclasse en actif un compte de dette au solde débiteur (acompte sur IS 444)', () => {
+  const structures = [
+    { report_type: 'balance', section_code: 'ASSET', section_label: 'Actif', mapping_key: 'ASSET_CASH', group_label: 'Trésorerie' },
+    { report_type: 'balance', section_code: 'ASSET', section_label: 'Actif', mapping_key: 'ASSET_RECEIVABLE', group_label: 'Créances' },
+    { report_type: 'balance', section_code: 'EQUITY', section_label: 'Capitaux propres', mapping_key: 'EQUITY', group_label: 'Capitaux propres' },
+    { report_type: 'balance', section_code: 'LIABILITY', section_label: 'Dettes', mapping_key: 'LIABILITY_CURRENT', group_label: 'Dettes d’exploitation' }
+  ];
+  const rows = [
+    { mapping_key: 'ASSET_CASH', code: '531', name: 'Caisse', debit: 850, credit: 0 },
+    { mapping_key: 'EQUITY', code: '101', name: 'Capital', debit: 0, credit: 1000 },
+    { mapping_key: 'LIABILITY_CURRENT', code: '444', name: 'État — impôts sur les bénéfices', debit: 150, credit: 0 },
+    { mapping_key: 'EQUITY', code: '12', name: 'Résultat', debit: 0, credit: 0 }
+  ];
+  const balanceRows = reclassifyBalanceRows(rows, structures);
+  const moved = balanceRows.find((row) => row.code === '444');
+  assert.equal(moved.mapping_key, 'ASSET_RECEIVABLE');
+  assert.equal(balanceRows.find((row) => row.code === '531').mapping_key, 'ASSET_CASH');
+  const sections = buildStatement(balanceRows, structures, 'balance');
+  const actif = sections.find((s) => s.code === 'ASSET');
+  const passif = sections.filter((s) => s.code !== 'ASSET');
+  assert.equal(actif.total, 1000);
+  assert.equal(passif.reduce((sum, s) => sum + s.total, 0), 1000);
 });

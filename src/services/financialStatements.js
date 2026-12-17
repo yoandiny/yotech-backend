@@ -232,6 +232,18 @@ export const buildNotes = ({ closingRows = [], openingRows = [], result = 0, clo
   const sumMapping = (rows, keys) =>
     money((rows || []).filter((row) => keys.includes(row.mapping_key)).reduce((total, row) => total + num(row.debit) - num(row.credit), 0));
 
+  const creditBalanceOf = (rows, keys) =>
+    money((rows || []).reduce((total, row) => (
+      keys.includes(row.mapping_key) ? total + Math.max(num(row.credit) - num(row.debit), 0) : total
+    ), 0));
+
+  const debitBalanceOfCodes = (rows, prefixes) =>
+    money((rows || []).reduce((total, row) => (
+      prefixes.some((prefix) => String(row.code || '').startsWith(prefix))
+        ? total + Math.max(num(row.debit) - num(row.credit), 0)
+        : total
+    ), 0));
+
   return [
     {
       code: 'NOTE 1',
@@ -282,8 +294,9 @@ export const buildNotes = ({ closingRows = [], openingRows = [], result = 0, clo
       columns: ['Rubrique', 'Montant'],
       rows: [
         { label: 'Créances clients et comptes rattachés (41)', values: [money(sumMapping(closingRows, ['ASSET_RECEIVABLE']))] },
-        { label: 'Dettes d’exploitation (40, 42, 43, 44)', values: [money(-sumMapping(closingRows, ['LIABILITY_CURRENT']))] },
-        { label: 'Dettes financières', values: [money(-sumMapping(closingRows, ['LIABILITY_FINANCIAL']))] },
+        { label: 'Acomptes sur IS et créances fiscales (444, 447)', values: [debitBalanceOfCodes(closingRows, ['444', '447'])] },
+        { label: 'Dettes d’exploitation (40, 42, 43, 44)', values: [creditBalanceOf(closingRows, ['LIABILITY_CURRENT'])] },
+        { label: 'Dettes financières', values: [creditBalanceOf(closingRows, ['LIABILITY_FINANCIAL'])] },
       ],
     },
     {

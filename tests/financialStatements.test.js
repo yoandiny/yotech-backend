@@ -67,3 +67,16 @@ test('Notes annexes : les 6 notes sont générées avec des montants', () => {
   const tresorerie = notes.find((note) => note.code === 'NOTE 5');
   assert.equal(tresorerie.rows[0].values[0], 9000000);
 });
+
+test('Notes annexes : un acompte sur IS débiteur (444) n’est pas déduit des dettes', () => {
+  const rows = [
+    { mapping_key: 'ASSET_CASH', code: '531', name: 'Caisse', debit: 850000, credit: 0 },
+    { mapping_key: 'EQUITY', code: '101', name: 'Capital', debit: 0, credit: 1000000 },
+    { mapping_key: 'LIABILITY_CURRENT', code: '444', name: 'État — impôts sur les bénéfices', debit: 150000, credit: 0 }
+  ];
+  const notes = buildNotes({ closingRows: rows, openingRows: [], result: 0 });
+  const creancesDettes = notes.find((note) => note.code === 'NOTE 4');
+  const byLabel = Object.fromEntries(creancesDettes.rows.map((row) => [row.label, row.values[0]]));
+  assert.equal(byLabel['Dettes d’exploitation (40, 42, 43, 44)'], 0);
+  assert.equal(byLabel['Acomptes sur IS et créances fiscales (444, 447)'], 150000);
+});

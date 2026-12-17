@@ -164,7 +164,11 @@ export const recordEntryTransaction = async (entry, actorId = null) => {
   await ensureFinanceColumns();
   const existing = await linkedTransaction(entry);
   if (existing) {
-    const refreshed = entry.history_status === 'created' && Number(entry.history_transaction_id) === Number(existing.id)
+    // `finances.id` peut être un entier ou un UUID selon la base : on compare
+    // les identifiants sous forme de texte.
+    const sameTransaction = entry.history_transaction_id != null
+      && String(entry.history_transaction_id) === String(existing.id);
+    const refreshed = entry.history_status === 'created' && sameTransaction
       ? entry
       : await markEntry(entry.id, { status: 'created', transactionId: existing.id });
     return { entry: refreshed, transaction: existing };
