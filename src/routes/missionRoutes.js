@@ -27,6 +27,7 @@ router.post('/:id/updates', MissionController.addUpdate);
 // Étapes / suivi d'avancement
 router.get('/:id/stages', MissionController.getStages);
 router.post('/:id/stages', MissionController.addStage);
+router.put('/:id/stages/order', MissionController.reorderStages);
 router.patch('/:id/stages/:stageId', MissionController.toggleStage);
 router.delete('/:id/stages/:stageId', MissionController.deleteStage);
 

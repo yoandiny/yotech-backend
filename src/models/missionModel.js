@@ -447,18 +447,55 @@ export const MissionModel = {
     return { stage: result.rows[0], mission };
   },
 
-  toggleStage: async (mission_id, stage_id, done) => {
+  updateStage: async (mission_id, stage_id, { title, done } = {}) => {
     await ensureMissionsSchema();
+    const existing = await query(
+      'SELECT * FROM mission_stages WHERE id = $2 AND mission_id = $1',
+      [mission_id, stage_id]
+    );
+    if (!existing.rows[0]) return null;
+    const nextTitle = title != null ? String(title).trim() : existing.rows[0].title;
+    const nextDone = typeof done === 'boolean' ? done : existing.rows[0].done;
     const result = await query(
       `UPDATE mission_stages
-       SET done = $3, done_at = CASE WHEN $3 THEN CURRENT_TIMESTAMP ELSE NULL END
+       SET title = $3,
+           done = $4,
+           done_at = CASE
+             WHEN $4 AND NOT done THEN CURRENT_TIMESTAMP
+             WHEN $4 THEN done_at
+             ELSE NULL
+           END
        WHERE id = $2 AND mission_id = $1
        RETURNING *`,
-      [mission_id, stage_id, Boolean(done)]
+      [mission_id, stage_id, nextTitle, nextDone]
     );
-    if (!result.rows[0]) return null;
-    const mission = await syncProgressFromStages(mission_id);
+    const mission = typeof done === 'boolean'
+      ? await syncProgressFromStages(mission_id)
+      : await MissionModel.getById(mission_id);
     return { stage: result.rows[0], mission };
+  },
+
+  reorderStages: async (mission_id, ids) => {
+    await ensureMissionsSchema();
+    const current = await MissionModel.getStages(mission_id);
+    const currentIds = current.map((stage) => stage.id);
+    const unique = new Set(ids);
+    if (
+      ids.length !== currentIds.length
+      || unique.size !== ids.length
+      || ids.some((id) => !currentIds.includes(id))
+    ) {
+      const error = new Error('Liste d\'étapes invalide');
+      error.status = 400;
+      throw error;
+    }
+    for (const [position, id] of ids.entries()) {
+      await query(
+        'UPDATE mission_stages SET position = $1 WHERE id = $2 AND mission_id = $3',
+        [position, id, mission_id]
+      );
+    }
+    return MissionModel.getStages(mission_id);
   },
 
   deleteStage: async (mission_id, stage_id) => {

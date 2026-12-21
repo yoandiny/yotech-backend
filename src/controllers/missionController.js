@@ -335,11 +335,31 @@ export const MissionController = {
 
   toggleStage: async (req, res) => {
     try {
-      const result = await MissionModel.toggleStage(req.params.id, req.params.stageId, req.body?.done);
+      const title = req.body?.title != null ? String(req.body.title).trim() : null;
+      const hasDone = typeof req.body?.done === 'boolean';
+      if (title === '') return res.status(400).json({ message: 'Titre d\'étape requis' });
+      if (title == null && !hasDone) return res.status(400).json({ message: 'Aucune modification' });
+      const result = await MissionModel.updateStage(req.params.id, req.params.stageId, {
+        title,
+        done: hasDone ? req.body.done : undefined
+      });
       if (!result) return res.status(404).json({ message: 'Étape introuvable' });
       const stages = await MissionModel.getStages(req.params.id);
       res.json({ ...result, stages });
-    } catch (e) { res.status(500).json({ message: e.message }); }
+    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
+  },
+
+  reorderStages: async (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id) => Number(id)) : [];
+      if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+        return res.status(400).json({ message: 'Liste d\'étapes invalide' });
+      }
+      const mission = await MissionModel.getById(req.params.id);
+      if (!mission) return res.status(404).json({ message: 'Mission introuvable' });
+      const stages = await MissionModel.reorderStages(req.params.id, ids);
+      res.json({ stages, mission });
+    } catch (e) { res.status(e.status || 500).json({ message: e.message }); }
   },
 
   deleteStage: async (req, res) => {
