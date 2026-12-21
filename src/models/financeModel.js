@@ -215,7 +215,7 @@ export const FinanceModel = {
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
-    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id VARCHAR(64)`);
 
     const {
       description,
@@ -284,7 +284,7 @@ export const FinanceModel = {
       linkedClient?.id || null,
       payment_method ? String(payment_method).slice(0, 20) : null,
       justificatifData ? JSON.stringify(justificatifData) : null,
-      invoice_id ? Number(invoice_id) : null
+      invoice_id ? String(invoice_id) : null
     ]);
     return result.rows[0];
   },
@@ -298,7 +298,7 @@ export const FinanceModel = {
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS category VARCHAR(100)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`);
     await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS justificatif JSONB`);
-    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`);
+    await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id VARCHAR(64)`);
 
     const {
       description,
@@ -387,7 +387,7 @@ export const FinanceModel = {
       linkedClient?.id || null,
       payment_method ? String(payment_method).slice(0, 20) : null,
       justificatifData ? JSON.stringify(justificatifData) : null,
-      invoice_id ? Number(invoice_id) : null,
+      invoice_id ? String(invoice_id) : null,
       id
     ]);
     return result.rows[0];

@@ -71,7 +71,7 @@ export const ensureInvoicesTable = async () => {
 
   await query(`
     CREATE TABLE IF NOT EXISTS invoices (
-      id SERIAL PRIMARY KEY,
+      id VARCHAR(64) PRIMARY KEY DEFAULT gen_random_uuid()::text,
       invoice_number VARCHAR(50) UNIQUE NOT NULL,
       description TEXT NOT NULL,
       amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
@@ -93,22 +93,45 @@ export const ensureInvoicesTable = async () => {
       category VARCHAR(100),
       notes TEXT,
       paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
-      legacy_finance_id INTEGER,
+      legacy_finance_id VARCHAR(64),
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
   `);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0`);
-  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS legacy_finance_id INTEGER`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS legacy_finance_id VARCHAR(64)`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quote_id INTEGER`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quote_number VARCHAR(50)`);
+  const legacyType = await query(
+    `SELECT data_type FROM information_schema.columns
+     WHERE table_name = 'invoices' AND column_name = 'legacy_finance_id'`
+  );
+  if (legacyType.rows[0]?.data_type === 'integer') {
+    await query(
+      `ALTER TABLE invoices
+       ALTER COLUMN legacy_finance_id TYPE VARCHAR(64)
+       USING legacy_finance_id::text`
+    );
+  }
+  await query(`ALTER TABLE invoices ALTER COLUMN id SET DEFAULT gen_random_uuid()::text`).catch(() => {});
   await query(`CREATE INDEX IF NOT EXISTS invoices_quote_idx ON invoices (quote_id)`);
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS invoices_legacy_finance_idx ON invoices (legacy_finance_id)`);
   await query(`CREATE INDEX IF NOT EXISTS invoices_status_idx ON invoices (status)`);
 
-  // Colonne de liaison sur les transactions.
-  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id INTEGER`).catch(() => {});
+  // Colonne de liaison sur les transactions. L'id de facture est un UUID.
+  await query(`ALTER TABLE finances ADD COLUMN IF NOT EXISTS invoice_id VARCHAR(64)`).catch(() => {});
+  const invoiceLink = await query(
+    `SELECT data_type FROM information_schema.columns
+     WHERE table_name = 'finances' AND column_name = 'invoice_id'`
+  );
+  if (invoiceLink.rows[0]?.data_type === 'integer') {
+    await query(
+      `ALTER TABLE finances
+       ALTER COLUMN invoice_id TYPE VARCHAR(64)
+       USING invoice_id::text`
+    );
+  }
   await query(`CREATE INDEX IF NOT EXISTS finances_invoice_idx ON finances (invoice_id)`).catch(() => {});
 
   await migrateLegacyInvoices();
@@ -232,13 +255,14 @@ export const InvoiceModel = {
 
     const result = await query(
       `INSERT INTO invoices (
-        invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
+        id, invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
         invoice_date, due_date, client_id, client_name, client_type, client_address, client_nif,
         client_stat, client_email, client_phone, category, notes, quote_id, quote_number
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23
       ) RETURNING *`,
       [
+        crypto.randomUUID(),
         invoiceNumber,
         payload.description,
         payload.amount,
@@ -478,15 +502,16 @@ export const InvoiceModel = {
     } else {
       const result = await query(
         `INSERT INTO invoices (
-          invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
+          id, invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
           invoice_date, due_date, client_id, client_name, client_address, client_nif, client_stat,
           client_email, client_phone, category, paid_amount, legacy_finance_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,'paid',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
+          $1,$2,$3,$4,$5,$6,$7,$8,'paid',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
         )
         ON CONFLICT (invoice_number) DO NOTHING
         RETURNING *`,
         [
+          crypto.randomUUID(),
           finance.invoice_number,
           description,
           amount,
