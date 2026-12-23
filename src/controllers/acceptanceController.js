@@ -184,7 +184,10 @@ export const AcceptanceController = {
       const existing = await AcceptanceModel.getBySource(source_type, source_id);
       if (existing?.status === 'accepted') return res.json(publicLink(existing));
       if (!['final', 'accepted', 'refused'].includes(source.status)) {
-        return res.status(400).json({ error: 'Finalisez le document avant de générer le lien d’acceptation.' });
+        const message = source.status === 'provisional'
+          ? 'Convertissez le devis provisoire en devis final avant de générer le lien d’acceptation.'
+          : 'Finalisez le document avant de générer le lien d’acceptation.';
+        return res.status(400).json({ error: message });
       }
 
       const acceptance = await AcceptanceModel.upsert({

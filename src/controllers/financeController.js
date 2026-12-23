@@ -243,9 +243,25 @@ export const deleteQuote = async (req, res) => {
     if (!deleted) {
       return res.status(404).json({ error: 'Devis introuvable' });
     }
-    res.json({ message: 'Devis brouillon supprimé', deleted });
+    res.json({ message: 'Devis supprimé', deleted });
   } catch (error) {
     console.error('Error deleting quote:', error);
+    if (error.status) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+};
+
+export const finalizeQuote = async (req, res) => {
+  try {
+    const finalized = await FinanceModel.finalizeQuote(req.params.id);
+    if (!finalized) {
+      return res.status(404).json({ error: 'Devis introuvable' });
+    }
+    res.json(finalized);
+  } catch (error) {
+    console.error('Error finalizing quote:', error);
     if (error.status) {
       return res.status(error.status).json({ error: error.message });
     }
@@ -280,6 +296,9 @@ export const acceptQuote = async (req, res) => {
     }
     if (quote.quote_status === 'draft') {
       return res.status(400).json({ error: 'Finalisez le devis avant d\'enregistrer le paiement' });
+    }
+    if (quote.quote_status === 'provisional') {
+      return res.status(400).json({ error: 'Convertissez le devis provisoire en devis final avant d\'enregistrer le paiement' });
     }
     if (quote.quote_status === 'refused') {
       return res.status(400).json({ error: 'Ce devis a été refusé par le client.' });

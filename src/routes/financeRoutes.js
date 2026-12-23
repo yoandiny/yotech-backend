@@ -28,7 +28,8 @@ import {
   postTransactionAccounting,
   deleteQuote,
   acceptQuote,
-  duplicateQuote
+  duplicateQuote,
+  finalizeQuote
 } from '../controllers/financeController.js';
 import { uploadReceiptMiddleware } from '../middleware/uploadReceipt.js';
 
@@ -53,6 +54,7 @@ router.get('/quote-number', generateQuoteNumber);
 router.post('/quotes/suggest-prestations', suggestQuotePrestations);
 router.post('/quotes/:id/accept', acceptQuote);
 router.post('/quotes/:id/duplicate', duplicateQuote);
+router.post('/quotes/:id/finalize', finalizeQuote);
 router.delete('/quotes/:id', deleteQuote);
 router.post('/attachments', uploadReceiptMiddleware, uploadExpenseReceipt);
 router.get('/:id/attachment', getExpenseReceiptUrl);

@@ -429,15 +429,19 @@ export const FinanceModel = {
 
   deleteDraftQuote: async (id) => {
     await ensureQuotesTableExists();
+    const deletableStatuses = ['draft', 'provisional'];
 
     const quote = await query('SELECT * FROM quotes WHERE id = $1', [id]);
     if (quote.rows[0]) {
-      if (quote.rows[0].quote_status !== 'draft') {
-        const error = new Error('Seuls les devis en brouillon peuvent être supprimés');
+      if (!deletableStatuses.includes(quote.rows[0].quote_status)) {
+        const error = new Error('Seuls les devis en brouillon ou provisoires peuvent être supprimés');
         error.status = 403;
         throw error;
       }
-      const result = await query('DELETE FROM quotes WHERE id = $1 AND quote_status = $2 RETURNING *', [id, 'draft']);
+      const result = await query(
+        "DELETE FROM quotes WHERE id = $1 AND quote_status IN ('draft', 'provisional') RETURNING *",
+        [id]
+      );
       return result.rows[0];
     }
 
@@ -445,14 +449,14 @@ export const FinanceModel = {
     if (!financeQuote.rows[0]) {
       return null;
     }
-    if ((financeQuote.rows[0].quote_status || 'final') !== 'draft') {
-      const error = new Error('Seuls les devis en brouillon peuvent être supprimés');
+    if (!deletableStatuses.includes(financeQuote.rows[0].quote_status || 'final')) {
+      const error = new Error('Seuls les devis en brouillon ou provisoires peuvent être supprimés');
       error.status = 403;
       throw error;
     }
     const result = await query(
-      'DELETE FROM finances WHERE id = $1 AND is_quote = TRUE AND quote_status = $2 RETURNING *',
-      [id, 'draft']
+      "DELETE FROM finances WHERE id = $1 AND is_quote = TRUE AND quote_status IN ('draft', 'provisional') RETURNING *",
+      [id]
     );
     return result.rows[0];
   },
@@ -1018,6 +1022,23 @@ export const FinanceModel = {
       id
     ]);
     return result.rows[0];
+  },
+
+  finalizeQuote: async (id) => {
+    await ensureQuotesTableExists();
+    const existing = await query('SELECT * FROM quotes WHERE id = $1', [id]);
+    const quote = existing.rows[0];
+    if (!quote) return null;
+    if (quote.quote_status !== 'provisional') {
+      const error = new Error('Seuls les devis provisoires peuvent être convertis en devis final');
+      error.status = 400;
+      throw error;
+    }
+    const result = await query(
+      `UPDATE quotes SET quote_status = 'final' WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    return asQuote(result.rows[0]);
   },
 
   markQuoteAccepted: async (id, { mission_id, finance_id, paid_percent, cash_account_id, accounting_entry_id }) => {
