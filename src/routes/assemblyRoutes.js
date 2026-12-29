@@ -8,6 +8,8 @@ router.post('/suggest-text', AssemblyController.suggestText);
 router.get('/', AssemblyController.getAll);
 router.post('/', AssemblyController.create);
 router.get('/:id/pdf-data', AssemblyController.getPdfData);
+router.get('/:id/convocation-preview', AssemblyController.getConvocationPreview);
+router.post('/:id/convocation', AssemblyController.sendConvocation);
 router.get('/:id/signing', AssemblyController.getSigning);
 router.post('/:id/sign', AssemblyController.sign);
 router.get('/:id', AssemblyController.getById);

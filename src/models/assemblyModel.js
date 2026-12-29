@@ -20,6 +20,9 @@ export const ensureAssembliesTable = async () => {
     )
   `);
 
+  await query(`ALTER TABLE general_assemblies ADD COLUMN IF NOT EXISTS convocation_sent_at TIMESTAMP`);
+  await query(`ALTER TABLE general_assemblies ADD COLUMN IF NOT EXISTS convocation_results JSONB`);
+
   assembliesReady = true;
 };
 
@@ -29,6 +32,24 @@ const TYPE_LABELS = {
   age: 'Assemblée générale extraordinaire',
   mixte: 'Assemblée générale mixte'
 };
+
+const parseAnswers = (value) => {
+  if (!value) return {};
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  return value;
+};
+
+const associatePhoneKey = (associate = {}, index = 0) => (
+  associate?.registry_id
+    ? `registry_${associate.registry_id}`
+    : String(associate?.id || `associate_${index + 1}`)
+);
 
 const normalizePayload = (data = {}) => {
   const answers = data.answers && typeof data.answers === 'object' ? data.answers : {};
@@ -113,7 +134,7 @@ export const AssemblyModel = {
         payload.status,
         payload.held_on || null,
         payload.location,
-        payload.answers
+        JSON.stringify(payload.answers)
       ]
     );
     return result.rows[0];
@@ -128,9 +149,7 @@ export const AssemblyModel = {
       error.status = 403;
       throw error;
     }
-    const existingAnswers = typeof existing.answers === 'string'
-      ? JSON.parse(existing.answers)
-      : (existing.answers || {});
+    const existingAnswers = parseAnswers(existing.answers);
     const payload = normalizePayload({
       ...existing,
       ...data,
@@ -154,8 +173,42 @@ export const AssemblyModel = {
         payload.status,
         payload.held_on || null,
         payload.location,
-        payload.answers
+        JSON.stringify(payload.answers)
       ]
+    );
+    return result.rows[0];
+  },
+
+  saveAssociatePhones: async (id, phones = {}, hydratedAssociates = []) => {
+    await ensureAssembliesTable();
+    const existing = await AssemblyModel.getById(id);
+    if (!existing) return null;
+    const existingAnswers = parseAnswers(existing.answers);
+    const associates = (existingAnswers.associates || []).map((associate, index) => {
+      const hydrated = hydratedAssociates[index] || {};
+      const keys = [
+        associatePhoneKey(associate, index),
+        associatePhoneKey(hydrated, index)
+      ];
+      const matchedKey = keys.find((key) => Object.prototype.hasOwnProperty.call(phones, key));
+      if (!matchedKey && !hydratedAssociates.length) return associate;
+      const phone = matchedKey
+        ? String(phones[matchedKey] || '').trim()
+        : String(hydrated.phone ?? associate.phone ?? '').trim();
+      return {
+        ...associate,
+        registry_id: associate.registry_id || hydrated.registry_id,
+        phone
+      };
+    });
+    const answers = { ...existingAnswers, associates };
+    const result = await query(
+      `UPDATE general_assemblies SET
+        answers = $2,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING *`,
+      [id, JSON.stringify(answers)]
     );
     return result.rows[0];
   },
@@ -174,5 +227,29 @@ export const AssemblyModel = {
       [id]
     );
     return result.rows[0] || null;
+  },
+
+  recordConvocation: async (id, { sentAt, results, answersPatch = {} } = {}) => {
+    await ensureAssembliesTable();
+    const existing = await AssemblyModel.getById(id);
+    if (!existing) return null;
+    const existingAnswers = parseAnswers(existing.answers);
+    const answers = { ...existingAnswers, ...answersPatch };
+    const result = await query(
+      `UPDATE general_assemblies SET
+        convocation_sent_at = $2,
+        convocation_results = $3,
+        answers = $4,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1
+      RETURNING *`,
+      [
+        id,
+        sentAt || new Date().toISOString(),
+        JSON.stringify(results || []),
+        JSON.stringify(answers)
+      ]
+    );
+    return result.rows[0];
   }
 };
