@@ -1089,7 +1089,7 @@ export const AccountingModel = {
     if (!account_id) throw new AccountingError('Compte obligatoire pour le grand livre.');
     const account = (await query('SELECT * FROM accounting_accounts WHERE id = $1', [account_id])).rows[0];
     if (!account) throw new AccountingError('Compte introuvable.', 404);
-    const clauses = [`e.status IN ('posted','locked')`, 'l.account_id = $1'];
+    const clauses = [`e.status IN ('posted','locked','reversed')`, 'l.account_id = $1'];
     const params = [account_id];
     if (!period_id) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
     if (period_id) {
@@ -1111,7 +1111,7 @@ export const AccountingModel = {
         FROM accounting_entry_lines l
         JOIN accounting_entries e ON e.id = l.entry_id
         JOIN accounting_periods p ON p.id = e.period_id
-        WHERE e.status IN ('posted','locked') AND l.account_id = $1 AND e.entry_date < $2
+        WHERE e.status IN ('posted','locked','reversed') AND l.account_id = $1 AND e.entry_date < $2
           AND COALESCE(p.is_legacy, FALSE) = FALSE
       `, [account_id, from]);
     }
@@ -1136,7 +1136,7 @@ export const AccountingModel = {
 
   trialBalance: async ({ from, to, period_id } = {}) => {
     await ensureAccountingSchema();
-    const clauses = [`e.status IN ('posted','locked')`];
+    const clauses = [`e.status IN ('posted','locked','reversed')`];
     const params = [];
     if (!period_id) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
     if (period_id) {
@@ -1199,7 +1199,7 @@ export const AccountingModel = {
     )).rows;
 
     const compute = async ({ from: rangeFrom, to: rangeTo, period_id: rangePeriodId }) => {
-      const clauses = [`e.status IN ('posted','locked')`];
+      const clauses = [`e.status IN ('posted','locked','reversed')`];
       const params = [];
       if (!rangePeriodId) clauses.push('COALESCE(p.is_legacy, FALSE) = FALSE');
       if (rangePeriodId) {
@@ -1376,7 +1376,7 @@ export const AccountingModel = {
 
   auxiliaryBalance: async ({ party_type } = {}) => {
     await ensureAccountingSchema();
-    const clauses = [`e.status IN ('posted','locked')`, 'l.party_type IS NOT NULL', 'l.party_id IS NOT NULL', 'COALESCE(p.is_legacy, FALSE) = FALSE'];
+    const clauses = [`e.status IN ('posted','locked','reversed')`, 'l.party_type IS NOT NULL', 'l.party_id IS NOT NULL', 'COALESCE(p.is_legacy, FALSE) = FALSE'];
     const params = [];
     if (party_type) {
       params.push(party_type);
@@ -1484,6 +1484,28 @@ export const AccountingModel = {
     );
     if (!result.rows[0]) return null;
     return AccountingModel.getEntry(result.rows[0].id);
+  },
+
+  // Une transaction peut déjà être au journal sans source `finance` :
+  // l'assistant crée l'écriture, puis la reprend dans l'historique.
+  findPostedEntryForFinance: async (financeId, accountingEntryId = null) => {
+    await ensureAccountingSchema();
+    const posted = (entry) => entry && (entry.status === 'posted' || entry.status === 'locked');
+    if (accountingEntryId) {
+      const linked = await AccountingModel.getEntry(accountingEntryId);
+      if (posted(linked)) return linked;
+    }
+    const bySource = await AccountingModel.findEntryBySource('finance', financeId);
+    if (posted(bySource)) return bySource;
+    if (financeId == null || financeId === '') return null;
+    const history = await query(
+      `SELECT id FROM accounting_entries
+       WHERE history_transaction_id::text = $1 AND status IN ('posted', 'locked')
+       ORDER BY id DESC LIMIT 1`,
+      [String(financeId)]
+    );
+    if (!history.rows[0]) return null;
+    return AccountingModel.getEntry(history.rows[0].id);
   },
 
   pendingFinanceTransactions: async (period) => {

@@ -3,6 +3,7 @@ import { FinanceModel }  from '../models/financeModel.js';
 import { AccountingModel } from '../models/accountingModel.js';
 import { postMissionBalance, postMissionInstallment } from '../services/transactionPosting.js';
 import { AccountingError, money } from '../services/accountingEngine.js';
+import { query } from '../config/db.js';
 
 const recordMissionPayment = async (req, { amount: requestedAmount, isBalance, cashAccountId, date, label, financeId }) => {
   await AccountingModel.ensure();
@@ -74,15 +75,25 @@ const recordMissionPayment = async (req, { amount: requestedAmount, isBalance, c
     });
   }
 
-  const existingEntry = await AccountingModel.findEntryBySource('finance', transaction.id);
-  const alreadyPosted = (transaction.accounting_status === 'posted' && (transaction.accounting_entry_id || existingEntry))
-    || existingEntry?.status === 'posted'
-    || existingEntry?.status === 'locked';
+  const existingEntry = await AccountingModel.findPostedEntryForFinance(
+    transaction.id,
+    transaction.accounting_entry_id
+  );
+  const alreadyPosted = Boolean(existingEntry);
 
   let posted = {
     ...transaction,
-    accounting_entry_id: transaction.accounting_entry_id || existingEntry?.id
+    accounting_status: alreadyPosted ? 'posted' : transaction.accounting_status,
+    accounting_entry_id: existingEntry?.id || transaction.accounting_entry_id || null
   };
+  if (alreadyPosted && Number(transaction.accounting_entry_id) !== Number(existingEntry.id)) {
+    await query(
+      `UPDATE finances
+       SET accounting_status = 'posted', accounting_entry_id = $2, accounting_error = NULL
+       WHERE id = $1`,
+      [transaction.id, existingEntry.id]
+    );
+  }
   if (!alreadyPosted) {
     if (!cashId) {
       throw new AccountingError('Indiquez le moyen de paiement pour comptabiliser cet encaissement.');

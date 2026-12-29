@@ -134,7 +134,7 @@ export const balanceSnapshot = async (date) => {
     JOIN accounting_entries e ON e.id = l.entry_id
     JOIN accounting_periods p ON p.id = e.period_id
     JOIN accounting_accounts a ON a.id = l.account_id
-    WHERE e.status IN ('posted', 'locked')
+    WHERE e.status IN ('posted', 'locked', 'reversed')
       AND COALESCE(p.is_legacy, FALSE) = FALSE
       AND e.entry_date <= $1::date
     GROUP BY a.mapping_key, a.code, a.name

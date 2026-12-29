@@ -186,14 +186,19 @@ export const resolveQuoteReceiptPlan = async (transaction, cashAccountId) => {
   };
 };
 
+const assertNotAlreadyPosted = async (transaction) => {
+  const posted = await AccountingModel.findPostedEntryForFinance(transaction.id, transaction.accounting_entry_id);
+  if (posted) {
+    throw new AccountingError('Cet encaissement est déjà lié à une écriture comptabilisée.', 409);
+  }
+};
+
 export const postQuoteReceipt = async (transaction, { actorId, cashAccountId } = {}) => {
   await AccountingModel.ensure();
   await ensureFinanceColumns();
   try {
+    await assertNotAlreadyPosted(transaction);
     const existing = await AccountingModel.findEntryBySource(SOURCE, transaction.id);
-    if (existing && (existing.status === 'posted' || existing.status === 'locked')) {
-      throw new AccountingError('Cet encaissement est déjà lié à une écriture comptabilisée.', 409);
-    }
     const plan = await resolveQuoteReceiptPlan(transaction, cashAccountId);
     const draft = await AccountingModel.saveDraft({
       id: existing?.status === 'draft' ? existing.id : null,
@@ -225,10 +230,8 @@ export const postQuoteReceipt = async (transaction, { actorId, cashAccountId } =
 };
 
 const postSourceEntry = async (transaction, plan, { actorId, cashAccountId, reference }) => {
+  await assertNotAlreadyPosted(transaction);
   const existing = await AccountingModel.findEntryBySource(SOURCE, transaction.id);
-  if (existing && (existing.status === 'posted' || existing.status === 'locked')) {
-    throw new AccountingError('Cet encaissement est déjà lié à une écriture comptabilisée.', 409);
-  }
   const draft = await AccountingModel.saveDraft({
     id: existing?.status === 'draft' ? existing.id : null,
     journal_id: plan.journal.id,
@@ -356,6 +359,7 @@ export const postFinanceTransaction = async (transaction, { actorId, force = fal
   if (existing && (existing.status === 'posted' || existing.status === 'locked') && !force) {
     throw new AccountingError('Cette transaction est déjà liée à une écriture comptabilisée.', 409);
   }
+  if (!force) await assertNotAlreadyPosted(transaction);
 
   const plan = await resolvePostingPlan(transaction);
   let entryId = existing?.status === 'draft' ? existing.id : null;
@@ -387,10 +391,10 @@ export const syncFinanceAccounting = async (transaction, { autoPost, actorId } =
   await AccountingModel.ensure();
   await ensureFinanceColumns();
   const enabled = autoPost !== false && autoPost !== 'false' && autoPost !== 0;
+  const linked = await AccountingModel.findPostedEntryForFinance(transaction.id, transaction.accounting_entry_id);
   if (!enabled) {
-    const existing = await AccountingModel.findEntryBySource(SOURCE, transaction.id);
-    if (existing?.status === 'posted' || existing?.status === 'locked') {
-      return persistStatus(transaction.id, false, transaction.cash_account_id, 'posted', existing.id, null);
+    if (linked) {
+      return persistStatus(transaction.id, false, transaction.cash_account_id, 'posted', linked.id, null);
     }
     return persistStatus(transaction.id, false, transaction.cash_account_id, 'unposted', null, null);
   }
@@ -404,6 +408,19 @@ export const syncFinanceAccounting = async (transaction, { autoPost, actorId } =
       });
       const refreshed = { ...transaction, accounting_entry_id: null };
       return postFinanceTransaction(refreshed, { actorId, force: true });
+    }
+    // L'écriture d'origine vient du journal (assistant), pas de la transaction.
+    // La modifier ici créerait un second produit et un second encaissement.
+    if (linked) {
+      return persistStatus(
+        transaction.id,
+        transaction.auto_post !== false,
+        transaction.cash_account_id,
+        'posted',
+        linked.id,
+        null,
+        { source: transaction.accounting_source || 'accounting-entry', rationale: transaction.accounting_rationale || null }
+      );
     }
     return await postFinanceTransaction(transaction, { actorId });
   } catch (error) {
