@@ -88,6 +88,7 @@ export const ensureInvoicesTable = async () => {
       client_address TEXT,
       client_nif VARCHAR(20),
       client_stat VARCHAR(20),
+      client_rcs VARCHAR(100),
       client_email VARCHAR(100),
       client_phone VARCHAR(20),
       category VARCHAR(100),
@@ -99,6 +100,7 @@ export const ensureInvoicesTable = async () => {
     )
   `);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT`);
+  await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS client_rcs VARCHAR(100)`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS legacy_finance_id VARCHAR(64)`);
   await query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS quote_id INTEGER`);
@@ -135,6 +137,25 @@ export const ensureInvoicesTable = async () => {
   await query(`CREATE INDEX IF NOT EXISTS finances_invoice_idx ON finances (invoice_id)`).catch(() => {});
 
   await migrateLegacyInvoices();
+
+  // Complète les factures existantes avec les informations légales du client lié.
+  await query(`
+    UPDATE invoices i
+    SET
+      client_type = CASE WHEN c.client_type = 'entreprise' THEN 'entreprise' ELSE i.client_type END,
+      client_nif = COALESCE(NULLIF(TRIM(i.client_nif), ''), NULLIF(TRIM(c.nif), '')),
+      client_stat = COALESCE(NULLIF(TRIM(i.client_stat), ''), NULLIF(TRIM(c.stat), '')),
+      client_rcs = COALESCE(NULLIF(TRIM(i.client_rcs), ''), NULLIF(TRIM(c.rcs), ''))
+    FROM clients c
+    WHERE i.client_id = c.id
+      AND (
+        (c.client_type = 'entreprise' AND COALESCE(i.client_type, '') <> 'entreprise')
+        OR (COALESCE(TRIM(i.client_nif), '') = '' AND COALESCE(TRIM(c.nif), '') <> '')
+        OR (COALESCE(TRIM(i.client_stat), '') = '' AND COALESCE(TRIM(c.stat), '') <> '')
+        OR (COALESCE(TRIM(i.client_rcs), '') = '' AND COALESCE(TRIM(c.rcs), '') <> '')
+      )
+  `).catch((error) => console.warn('Synchronisation des informations client des factures ignorée :', error.message));
+
   ready = true;
 };
 
@@ -180,7 +201,8 @@ const normalizePayload = async (data = {}) => {
     client_phone: source.client_phone,
     client_address: source.client_address,
     client_nif: source.client_nif,
-    client_stat: source.client_stat
+    client_stat: source.client_stat,
+    client_rcs: source.client_rcs
   });
 
   return {
@@ -198,6 +220,7 @@ const normalizePayload = async (data = {}) => {
     client_address: source.client_address || linkedClient?.address || null,
     client_nif: source.client_nif || linkedClient?.nif || null,
     client_stat: source.client_stat || linkedClient?.stat || null,
+    client_rcs: source.client_rcs || linkedClient?.rcs || null,
     client_email: source.client_email || linkedClient?.email || null,
     client_phone: source.client_phone || linkedClient?.phone || null,
     category: source.category || null,
@@ -257,9 +280,9 @@ export const InvoiceModel = {
       `INSERT INTO invoices (
         id, invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
         invoice_date, due_date, client_id, client_name, client_type, client_address, client_nif,
-        client_stat, client_email, client_phone, category, notes, quote_id, quote_number
+        client_stat, client_rcs, client_email, client_phone, category, notes, quote_id, quote_number
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24
       ) RETURNING *`,
       [
         crypto.randomUUID(),
@@ -279,6 +302,7 @@ export const InvoiceModel = {
         payload.client_address,
         payload.client_nif,
         payload.client_stat,
+        payload.client_rcs,
         payload.client_email,
         payload.client_phone,
         payload.category,
@@ -326,12 +350,13 @@ export const InvoiceModel = {
         client_address = $15,
         client_nif = $16,
         client_stat = $17,
-        client_email = $18,
-        client_phone = $19,
-        category = $20,
-        notes = $21,
-        quote_id = $22,
-        quote_number = $23,
+        client_rcs = $18,
+        client_email = $19,
+        client_phone = $20,
+        category = $21,
+        notes = $22,
+        quote_id = $23,
+        quote_number = $24,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = $1
       RETURNING *`,
@@ -353,6 +378,7 @@ export const InvoiceModel = {
         payload.client_address,
         payload.client_nif,
         payload.client_stat,
+        payload.client_rcs,
         payload.client_email,
         payload.client_phone,
         payload.category,
@@ -444,6 +470,14 @@ export const InvoiceModel = {
     const description = String(finance.description || 'Facture').trim();
     const invoiceDate = finance.date_transaction || new Date();
 
+    const linkedClient = finance.client_id
+      ? await ClientModel.getById(finance.client_id).catch(() => null)
+      : null;
+    const clientType = linkedClient?.client_type || finance.client_type || 'particulier';
+    const clientNif = finance.client_nif || linkedClient?.nif || null;
+    const clientStat = finance.client_stat || linkedClient?.stat || null;
+    const clientRcs = finance.client_rcs || linkedClient?.rcs || null;
+
     const existing = await query(
       'SELECT * FROM invoices WHERE legacy_finance_id = $1',
       [finance.id]
@@ -466,13 +500,15 @@ export const InvoiceModel = {
           due_date = $10,
           client_id = $11,
           client_name = $12,
-          client_address = $13,
-          client_nif = $14,
-          client_stat = $15,
-          client_email = $16,
-          client_phone = $17,
-          category = $18,
-          paid_amount = $19,
+          client_type = $13,
+          client_address = $14,
+          client_nif = $15,
+          client_stat = $16,
+          client_rcs = $17,
+          client_email = $18,
+          client_phone = $19,
+          category = $20,
+          paid_amount = $21,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = $1
         RETURNING *`,
@@ -489,9 +525,11 @@ export const InvoiceModel = {
           finance.due_date || null,
           finance.client_id || null,
           finance.client_name || null,
+          clientType,
           finance.client_address || null,
-          finance.client_nif || null,
-          finance.client_stat || null,
+          clientNif,
+          clientStat,
+          clientRcs,
           finance.client_email || null,
           finance.client_phone || null,
           finance.category || null,
@@ -503,10 +541,10 @@ export const InvoiceModel = {
       const result = await query(
         `INSERT INTO invoices (
           id, invoice_number, description, amount, tax_rate, tax_amount, total_amount, currency, status,
-          invoice_date, due_date, client_id, client_name, client_address, client_nif, client_stat,
-          client_email, client_phone, category, paid_amount, legacy_finance_id
+          invoice_date, due_date, client_id, client_name, client_type, client_address, client_nif,
+          client_stat, client_rcs, client_email, client_phone, category, paid_amount, legacy_finance_id
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,'paid',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20
+          $1,$2,$3,$4,$5,$6,$7,$8,'paid',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
         )
         ON CONFLICT (invoice_number) DO NOTHING
         RETURNING *`,
@@ -523,9 +561,11 @@ export const InvoiceModel = {
           finance.due_date || null,
           finance.client_id || null,
           finance.client_name || null,
+          clientType,
           finance.client_address || null,
-          finance.client_nif || null,
-          finance.client_stat || null,
+          clientNif,
+          clientStat,
+          clientRcs,
           finance.client_email || null,
           finance.client_phone || null,
           finance.category || null,

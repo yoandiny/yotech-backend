@@ -1,5 +1,6 @@
 import { FinanceModel } from '../models/financeModel.js';
 import { InvoiceModel } from '../models/invoiceModel.js';
+import { ClientModel } from '../models/clientModel.js';
 import { storageService, StorageError } from '../services/storageService.js';
 import { MissionModel } from '../models/missionModel.js';
 import { handleFinanceDelete, postFinanceTransaction, postMissionBalance, postQuoteReceipt, syncFinanceAccounting } from '../services/transactionPosting.js';
@@ -679,7 +680,20 @@ export const generateInvoicePDF = async (req, res) => {
       return res.status(404).json({ error: 'Invoice not found' });
     }
 
-    const transaction = transactionResult;
+    const transaction = { ...transactionResult };
+    if (transaction.client_id) {
+      try {
+        const client = await ClientModel.getById(transaction.client_id);
+        if (client) {
+          transaction.client_type = client.client_type || transaction.client_type;
+          transaction.client_nif = transaction.client_nif || client.nif;
+          transaction.client_stat = transaction.client_stat || client.stat;
+          transaction.client_rcs = transaction.client_rcs || client.rcs;
+        }
+      } catch (error) {
+        console.warn('Informations client non chargées pour la facture:', error.message);
+      }
+    }
     const settings = await FinanceModel.getSettings();
 
     const doc = new PDFDocument({
@@ -754,6 +768,13 @@ export const generateInvoicePDF = async (req, res) => {
     doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(11).text(transaction.client_name || 'Client', clientX, gridY + 15);
     doc.fillColor('#475569').font('Helvetica').fontSize(9);
     if (transaction.client_address) doc.text(transaction.client_address, clientX, doc.y + 2, { width: 220 });
+    const clientNif = (transaction.client_nif || '').trim();
+    const clientStat = (transaction.client_stat || '').trim();
+    const clientRcs = (transaction.client_rcs || '').trim();
+    if (transaction.client_type === 'entreprise' || clientNif || clientStat || clientRcs) {
+      doc.text(`NIF: ${clientNif || '-'} | STAT: ${clientStat || '-'}`, clientX, doc.y + 2, { width: 220 });
+      if (clientRcs) doc.text(`RCS: ${clientRcs}`, clientX, doc.y + 2, { width: 220 });
+    }
     if (transaction.client_email) doc.text(`Email: ${transaction.client_email}`, clientX, doc.y + 2);
     if (transaction.client_phone) doc.text(`Tél: ${transaction.client_phone}`, clientX, doc.y + 2);
 
@@ -837,10 +858,28 @@ export const getInvoiceFormData = async (req, res) => {
       return res.status(404).json({ error: 'Invoice not found' });
     }
 
+    let transaction = { ...transactionResult };
+    if (transaction.client_id) {
+      try {
+        const client = await ClientModel.getById(transaction.client_id);
+        if (client) {
+          transaction = {
+            ...transaction,
+            client_type: client.client_type || transaction.client_type,
+            client_nif: transaction.client_nif || client.nif,
+            client_stat: transaction.client_stat || client.stat,
+            client_rcs: transaction.client_rcs || client.rcs
+          };
+        }
+      } catch (error) {
+        console.warn('Informations client non chargées pour la facture:', error.message);
+      }
+    }
+
     const settings = await FinanceModel.getSettings();
 
     res.json({
-      transaction: transactionResult,
+      transaction,
       settings: settings
     });
   } catch (error) {
