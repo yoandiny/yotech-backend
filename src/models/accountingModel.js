@@ -594,6 +594,41 @@ const getPeriodForDate = async (date, client) => {
   return result.rows[0] || null;
 };
 
+const localToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
+// Un exercice doit couvrir la date du jour. Sinon, au passage à une nouvelle
+// année, le tableau de bord continue d'afficher les chiffres de l'exercice
+// précédent (CA, résultat) et les écritures de l'année n'ont pas d'exercice
+// auquel se rattacher.
+const ensureCurrentPeriod = async () => {
+  const today = localToday();
+  const covering = await getPeriodForDate(today);
+  if (covering) return covering;
+
+  const year = Number(today.slice(0, 4));
+  const existing = await query(
+    `SELECT * FROM accounting_periods
+     WHERE EXTRACT(YEAR FROM start_date) = $1 OR EXTRACT(YEAR FROM end_date) = $1
+     ORDER BY start_date DESC
+     LIMIT 1`,
+    [year]
+  );
+  if (existing.rows[0]) return existing.rows[0];
+
+  const version = await query(
+    'SELECT id FROM accounting_standard_versions WHERE is_active = TRUE ORDER BY id DESC LIMIT 1'
+  );
+  const inserted = await query(
+    `INSERT INTO accounting_periods (name, start_date, end_date, status, standard_version_id)
+     VALUES ($1,$2,$3,'open',$4) RETURNING *`,
+    [`Exercice ${year}`, `${year}-01-01`, `${year}-12-31`, version.rows[0]?.id || null]
+  );
+  return inserted.rows[0];
+};
+
 const nextEntryNumber = async (client, journalId, year) => {
   await run(client, `
     INSERT INTO accounting_sequences (journal_id, year, last_number)
@@ -731,6 +766,7 @@ export const AccountingModel = {
 
   listPeriods: async () => {
     await ensureAccountingSchema();
+    await ensureCurrentPeriod();
     const result = await query('SELECT * FROM accounting_periods ORDER BY start_date DESC');
     return result.rows;
   },
@@ -1531,6 +1567,7 @@ export const AccountingModel = {
 
   dashboard: async () => {
     await ensureAccountingSchema();
+    await ensureCurrentPeriod();
     const period = (await query(`SELECT * FROM accounting_periods WHERE status = 'open' ORDER BY start_date DESC LIMIT 1`)).rows[0]
       || (await query('SELECT * FROM accounting_periods ORDER BY start_date DESC LIMIT 1')).rows[0];
     const filters = period ? { period_id: period.id } : {};
